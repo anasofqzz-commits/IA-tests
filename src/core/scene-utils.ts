@@ -1,6 +1,7 @@
 import {
   BASE_STATE,
   LIGHT_TYPES,
+  OBJECT_TYPES,
   type LightType,
   type ObjectType,
   type Props,
@@ -95,21 +96,49 @@ export function normalizeScene(raw: unknown): Scene {
     throw new Error("El archivo no es una escena de Foundly Studio válida.");
   }
   const base = emptyScene();
-  return {
+  const objects = s.objects
+    .filter((o) => o && typeof o.id === "string" && (OBJECT_TYPES as readonly string[]).includes(o.type))
+    .map((o) => ({
+      ...o,
+      name: typeof o.name === "string" ? o.name : TYPE_LABELS[o.type],
+      parentId: o.parentId ?? null,
+      base: { ...defaultProps(o.type), ...o.base },
+      overrides: o.overrides && typeof o.overrides === "object" ? o.overrides : {},
+      events: Array.isArray(o.events) ? o.events : [],
+    }));
+  const states = Array.isArray(s.states) ? s.states.filter((st) => st && typeof st.id === "string") : [];
+  const scene: Scene = {
     ...base,
     ...s,
     format: "foundly-scene",
     version: 1,
-    states: s.states ?? [],
-    comments: s.comments ?? [],
-    objects: s.objects.map((o) => ({
-      ...o,
-      parentId: o.parentId ?? null,
-      base: { ...defaultProps(o.type), ...o.base },
-      overrides: o.overrides ?? {},
-      events: o.events ?? [],
-    })),
+    camera: { ...base.camera, ...s.camera },
+    states,
+    startStateId: states.some((st) => st.id === s.startStateId) ? s.startStateId! : BASE_STATE,
+    comments: Array.isArray(s.comments) ? s.comments : [],
+    objects,
   };
+  return fixHierarchy(scene);
+}
+
+/** Quita padres que no existen y rompe ciclos (A dentro de B dentro de A). */
+export function fixHierarchy(scene: Scene): Scene {
+  const ids = new Map(scene.objects.map((o) => [o.id, o]));
+  let changed = false;
+  const objects = scene.objects.map((o) => {
+    if (!o.parentId) return o;
+    let p = ids.get(o.parentId);
+    const seen = new Set([o.id]);
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id);
+      p = p.parentId ? ids.get(p.parentId) : undefined;
+    }
+    const broken = !ids.has(o.parentId) || (p !== undefined && seen.has(p.id));
+    if (!broken) return o;
+    changed = true;
+    return { ...o, parentId: null };
+  });
+  return changed ? { ...scene, objects } : scene;
 }
 
 /** Ids de un objeto y todos sus descendientes. */

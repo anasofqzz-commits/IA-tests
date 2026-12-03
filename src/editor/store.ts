@@ -1,6 +1,7 @@
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { sampleAgentScene } from "../core/sample";
-import { createObject, descendants, normalizeScene, uid } from "../core/scene-utils";
+import { createObject, descendants, fixHierarchy, normalizeScene, uid } from "../core/scene-utils";
 import { BASE_STATE, type ObjectType, type Props, type Scene, type SceneObject } from "../core/types";
 
 export type Tool = "select" | "frame" | "shape" | "object" | "text" | "image" | "comment";
@@ -33,6 +34,8 @@ interface EditorState {
   zoom: number;
   past: Scene[];
   future: Scene[];
+  /** Mensaje si el autoguardado falla (p. ej. imágenes demasiado grandes). */
+  saveError: string;
 
   /** Cambia la escena. Con history=false no crea un paso de deshacer (p. ej. mientras arrastras). */
   setScene: (next: Scene | ((s: Scene) => Scene), opts?: { history?: boolean }) => void;
@@ -50,7 +53,7 @@ interface EditorState {
   setZoom: (z: number) => void;
 
   addObject: (type: ObjectType, extra?: Partial<SceneObject>, props?: Partial<Props>) => string;
-  updateObject: (id: string, patch: Partial<Omit<SceneObject, "base">>) => void;
+  updateObject: (id: string, patch: Partial<Omit<SceneObject, "base">>, opts?: { history?: boolean }) => void;
   /** Cambia propiedades en el estado que se está editando. */
   updateProps: (id: string, props: Partial<Props>, opts?: { history?: boolean }) => void;
   resetOverride: (id: string, key: keyof Props) => void;
@@ -73,14 +76,17 @@ export const useEditor = create<EditorState>((set, get) => ({
   zoom: 100,
   past: [],
   future: [],
+  saveError: "",
 
   setScene: (next, opts) =>
     set((st) => {
-      const scene = typeof next === "function" ? next(st.scene) : next;
-      if (scene === st.scene) return {};
+      const raw = typeof next === "function" ? next(st.scene) : next;
+      if (raw === st.scene) return {};
+      const scene = fixHierarchy(raw);
       const history = opts?.history ?? true;
       return {
         scene,
+        ...validEditing(st, scene),
         past: history ? [...st.past, st.scene].slice(-HISTORY_LIMIT) : st.past,
         future: history ? [] : st.future,
       };
@@ -90,13 +96,13 @@ export const useEditor = create<EditorState>((set, get) => ({
     set((st) => {
       const prev = st.past[st.past.length - 1];
       if (!prev) return {};
-      return { scene: prev, past: st.past.slice(0, -1), future: [st.scene, ...st.future] };
+      return { scene: prev, ...validEditing(st, prev), past: st.past.slice(0, -1), future: [st.scene, ...st.future] };
     }),
   redo: () =>
     set((st) => {
       const [next, ...rest] = st.future;
       if (!next) return {};
-      return { scene: next, past: [...st.past, st.scene], future: rest };
+      return { scene: next, ...validEditing(st, next), past: [...st.past, st.scene], future: rest };
     }),
 
   select: (id) => set({ selectedId: id }),
@@ -109,6 +115,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   setZoom: (zoom) => set({ zoom }),
 
   addObject: (type, extra, props) => {
+    if (get().playing) set({ playing: false });
     const o = { ...createObject(type, undefined, props), ...extra };
     const sel = get().scene.objects.find((x) => x.id === get().selectedId);
     if (!extra?.parentId && sel?.type === "group") o.parentId = sel.id;
@@ -116,8 +123,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({ selectedId: o.id, tool: "select" });
     return o.id;
   },
-  updateObject: (id, patch) =>
-    get().setScene((s) => ({ ...s, objects: s.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)) })),
+  updateObject: (id, patch, opts) =>
+    get().setScene((s) => ({ ...s, objects: s.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)) }), opts),
   updateProps: (id, props, opts) => {
     const stateId = get().editingStateId;
     get().setScene(
@@ -161,7 +168,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         parentId: o.id === id ? o.parentId : (map.get(o.parentId!) ?? o.parentId),
         name: o.id === id ? `${o.name} copia` : o.name,
       }));
-    const root = copies[0];
+    const root = copies.find((c) => c.id === map.get(id))!;
     root.base = { ...root.base, position: [root.base.position[0] + 0.5, root.base.position[1], root.base.position[2]] };
     get().setScene((s) => ({ ...s, objects: [...s.objects, ...copies] }));
     set({ selectedId: root.id });
@@ -171,7 +178,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     get().updateObject(id, { parentId });
   },
   addState: (name) => {
-    const n = get().scene.states.length + 1;
+    // Nombre único: el reproductor busca los estados por nombre.
+    const taken = new Set(get().scene.states.map((s) => s.name.toLowerCase()));
+    let n = get().scene.states.length + 1;
+    while (taken.has(`estado ${n}`)) n++;
     const st = { id: uid("s"), name: name ?? `Estado ${n}`, duration: 0.5, easing: "easeInOut" as const };
     get().setScene((s) => ({ ...s, states: [...s.states, st] }));
     set({ editingStateId: st.id });
@@ -180,6 +190,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   newScene: (scene) =>
     set((st) => ({
       scene,
+      playing: false,
       selectedId: null,
       editingStateId: BASE_STATE,
       past: [...st.past, st.scene].slice(-HISTORY_LIMIT),
@@ -187,17 +198,34 @@ export const useEditor = create<EditorState>((set, get) => ({
     })),
 }));
 
+/** Si el estado que se edita o el objeto seleccionado ya no existen, vuelve a Base / nada. */
+function validEditing(st: EditorState, scene: Scene): Partial<EditorState> {
+  const out: Partial<EditorState> = {};
+  if (st.editingStateId !== BASE_STATE && !scene.states.some((s) => s.id === st.editingStateId)) {
+    out.editingStateId = BASE_STATE;
+  }
+  if (st.selectedId && !scene.objects.some((o) => o.id === st.selectedId)) out.selectedId = null;
+  return out;
+}
+
+/** Lee solo las claves pedidas: el componente no se repinta por cambios ajenos (zoom, etc.). */
+export function useEditorPick<K extends keyof EditorState>(...keys: K[]): Pick<EditorState, K> {
+  return useEditor(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]])) as Pick<EditorState, K>));
+}
+
 // Autoguardado en el navegador.
 let saveTimer = 0;
 useEditor.subscribe((st, prev) => {
   if (st.scene === prev.scene) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
+    let saveError = "";
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(st.scene));
     } catch {
-      /* sin espacio (imágenes grandes): se puede exportar a mano */
+      saveError = "No se pudo guardar en el navegador (¿imágenes muy grandes?). Descarga el .json para no perderlo.";
     }
+    if (saveError !== useEditor.getState().saveError) useEditor.setState({ saveError });
   }, 400);
 });
 

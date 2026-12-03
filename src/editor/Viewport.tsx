@@ -61,6 +61,8 @@ export function Viewport() {
     runtime.scene3.add(box);
 
     let dragging = false;
+    // Vista del editor guardada al pulsar ▶ para recuperarla al volver a editar.
+    let editorView: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
     gizmo.addEventListener("dragging-changed", (e) => {
       dragging = !!e.value;
       orbit.enabled = !e.value;
@@ -100,9 +102,11 @@ export function Viewport() {
     const unsub = useEditor.subscribe((st, prev) => {
       if (st.playing !== prev.playing) {
         if (st.playing) {
+          editorView = { pos: cam.position.clone(), target: orbit.target.clone() };
           gizmo.detach();
           box.visible = false;
           grid.visible = false;
+          runtime.setHelpersVisible(false);
           runtime.setScene(st.scene, st.scene.startStateId);
           runtime.applyCameraSettings();
           orbit.target.set(...st.scene.camera.target);
@@ -114,6 +118,15 @@ export function Viewport() {
           runtime.loopsEnabled = false;
           runtime.interactive = false;
           grid.visible = true;
+          runtime.setHelpersVisible(true);
+          if (editorView) {
+            cam.position.copy(editorView.pos);
+            orbit.target.copy(editorView.target);
+            cam.fov = st.scene.camera.fov;
+            cam.updateProjectionMatrix();
+            orbit.update();
+            editorView = null;
+          }
           sync();
         }
         return;
@@ -230,9 +243,14 @@ export function Viewport() {
     };
   }, []);
 
+  // Enter y blur pueden llegar los dos: el ref asegura que solo se guarda una vez.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const saveComment = (text: string) => {
-    if (draft && text.trim()) {
-      const c = { id: uid("c"), position: draft.pos, text: text.trim(), author: "Yo" };
+    const d = draftRef.current;
+    draftRef.current = null;
+    if (d && text.trim()) {
+      const c = { id: uid("c"), position: d.pos, text: text.trim(), author: "Yo" };
       useEditor.getState().setScene((s) => ({ ...s, comments: [...s.comments, c] }));
     }
     setDraft(null);
@@ -268,7 +286,13 @@ export function Viewport() {
             saveComment(new FormData(e.currentTarget).get("t") as string);
           }}
         >
-          <input name="t" autoFocus placeholder="Escribe un comentario…" onBlur={(e) => saveComment(e.target.value)} />
+          <input
+            name="t"
+            autoFocus
+            placeholder="Escribe un comentario…"
+            onBlur={(e) => saveComment(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && saveComment("")}
+          />
         </form>
       )}
     </div>

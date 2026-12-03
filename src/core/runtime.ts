@@ -148,9 +148,11 @@ export class SceneRuntime {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private hovered: string | null = null;
+  private downAt = { x: 0, y: 0 };
   private listeners = new Set<RuntimeEventListener>();
   private frameHooks = new Set<(dt: number) => void>();
   private readonly editor: boolean;
+  private helpersVisible: boolean;
 
   /** Estado de escena actual (o al que se está yendo). */
   currentStateId = BASE_STATE;
@@ -162,6 +164,7 @@ export class SceneRuntime {
   constructor(container: HTMLElement, opts: RuntimeOptions = {}) {
     this.container = container;
     this.editor = !!opts.editor;
+    this.helpersVisible = this.editor;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.maxPixelRatio ?? 2));
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -180,6 +183,7 @@ export class SceneRuntime {
 
     const el = this.renderer.domElement;
     el.addEventListener("pointermove", this.onPointerMove);
+    el.addEventListener("pointerdown", this.onPointerDown);
     el.addEventListener("click", this.onClick);
     el.addEventListener("pointerleave", this.onPointerLeave);
 
@@ -193,9 +197,12 @@ export class SceneRuntime {
     this.data = scene;
     this.scene3.background = new THREE.Color(scene.background);
     this.hemi.intensity = scene.ambient;
+    const colorSpace = scene.colorProfile === "Linear" ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+    // Cambiar sombras o espacio de color exige recompilar los shaders de los materiales.
+    const recompile =
+      this.renderer.shadowMap.enabled !== scene.shadows || this.renderer.outputColorSpace !== colorSpace;
     this.renderer.shadowMap.enabled = scene.shadows;
-    this.renderer.outputColorSpace =
-      scene.colorProfile === "Linear" ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace;
+    this.renderer.outputColorSpace = colorSpace;
     this.setEnvironment(scene.environment);
 
     const seen = new Set<string>();
@@ -232,6 +239,8 @@ export class SceneRuntime {
       }
       if (node.light instanceof THREE.DirectionalLight) node.light.castShadow = scene.shadows;
     }
+
+    if (recompile) for (const n of this.nodes.values()) if (n.mesh) n.mesh.material.needsUpdate = true;
 
     this.tween = null;
     this.currentStateId = this.stateExists(stateId) ? stateId : BASE_STATE;
@@ -326,6 +335,7 @@ export class SceneRuntime {
     this.resizeObs.disconnect();
     const el = this.renderer.domElement;
     el.removeEventListener("pointermove", this.onPointerMove);
+    el.removeEventListener("pointerdown", this.onPointerDown);
     el.removeEventListener("click", this.onClick);
     el.removeEventListener("pointerleave", this.onPointerLeave);
     for (const n of this.nodes.values()) this.disposeNode(n);
@@ -419,8 +429,14 @@ export class SceneRuntime {
     n.light?.dispose();
   }
 
+  /** Muestra u oculta las bolitas de las luces (solo existen en el editor). */
+  setHelpersVisible(on: boolean) {
+    this.helpersVisible = on && this.editor;
+    this.updateHelpers();
+  }
+
   private updateHelpers() {
-    for (const n of this.nodes.values()) if (n.helper) n.helper.visible = this.editor;
+    for (const n of this.nodes.values()) if (n.helper) n.helper.visible = this.helpersVisible;
   }
 
   private applyProps(n: Node, p: Props, time: number) {
@@ -529,57 +545,74 @@ export class SceneRuntime {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Busca el evento subiendo por la jerarquía (clic en un ojo -> eventos de la cabeza). */
-  private fireUp(id: string | null, trigger: EventTrigger) {
+  /** Ids del objeto y sus padres, del objeto hacia la raíz. */
+  private chain(id: string | null): string[] {
+    const out: string[] = [];
     let cur = id ? this.data.objects.find((o) => o.id === id) : undefined;
-    while (cur) {
-      if (this.fire(cur, trigger)) return;
+    while (cur && !out.includes(cur.id)) {
+      out.push(cur.id);
       const pid: string | null = cur.parentId;
       cur = pid ? this.data.objects.find((o) => o.id === pid) : undefined;
     }
+    return out;
   }
 
+  /** Ejecuta los eventos de un objeto para un disparador. Devuelve si tenía alguno. */
   private fire(o: SceneObject, trigger: EventTrigger) {
-    let handled = false;
-    for (const ev of o.events) {
-      if (ev.trigger !== trigger) continue;
-      handled = true;
-      if (this.interactive) this.goToState(ev.stateId);
-    }
-    if (handled || trigger === "click")
-      for (const l of this.listeners) l({ trigger, objectId: o.id, objectName: o.name });
-    return handled;
+    const evs = o.events.filter((e) => e.trigger === trigger);
+    if (this.interactive) for (const ev of evs) this.goToState(ev.stateId);
+    if (evs.length && trigger !== "click") this.notify(trigger, o);
+    return evs.length > 0;
+  }
+
+  private notify(trigger: EventTrigger, o: SceneObject) {
+    for (const l of this.listeners) l({ trigger, objectId: o.id, objectName: o.name });
   }
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.interactive || !this.data) return;
-    const id = this.pick(e.clientX, e.clientY);
-    if (id === this.hovered) return;
-    if (this.hovered) this.fireUp(this.hovered, "mouseLeave");
-    this.hovered = id;
-    if (id) this.fireUp(id, "mouseEnter");
-    const clickable = id && this.hasEventUp(id, "click");
-    this.renderer.domElement.style.cursor = clickable ? "pointer" : "";
+    this.setHovered(this.pick(e.clientX, e.clientY));
   };
 
+  /**
+   * Al pasar de una pieza a otra del mismo grupo (del ojo al cuerpo) el grupo
+   * no recibe "mouseLeave": solo salen/entran los objetos que cambian de verdad.
+   */
+  private setHovered(id: string | null) {
+    if (id === this.hovered) return;
+    const before = this.chain(this.hovered);
+    const after = this.chain(id);
+    this.hovered = id;
+    const byId = (x: string) => this.data.objects.find((o) => o.id === x);
+    for (const x of before) if (!after.includes(x)) { const o = byId(x); if (o) this.fire(o, "mouseLeave"); }
+    for (const x of [...after].reverse()) if (!before.includes(x)) { const o = byId(x); if (o) this.fire(o, "mouseEnter"); }
+    this.renderer.domElement.style.cursor = id && this.hasEventUp(id, "click") ? "pointer" : "";
+  }
+
   private onPointerLeave = () => {
-    if (this.hovered && this.interactive) this.fireUp(this.hovered, "mouseLeave");
-    this.hovered = null;
+    if (this.interactive && this.data) this.setHovered(null);
+  };
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.downAt = { x: e.clientX, y: e.clientY };
   };
 
   private onClick = (e: MouseEvent) => {
     if (!this.interactive || !this.data) return;
+    // Si se arrastró para girar la cámara, no es un clic.
+    if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 5) return;
     const id = this.pick(e.clientX, e.clientY);
-    if (id) this.fireUp(id, "click");
+    if (!id) return;
+    // El clic sube por los padres hasta el primero que tenga eventos de clic.
+    for (const x of this.chain(id)) {
+      const o = this.data.objects.find((ob) => ob.id === x);
+      if (o && this.fire(o, "click")) break;
+    }
+    const clicked = this.data.objects.find((o) => o.id === id);
+    if (clicked) this.notify("click", clicked);
   };
 
   private hasEventUp(id: string, trigger: EventTrigger) {
-    let cur = this.data.objects.find((o) => o.id === id);
-    while (cur) {
-      if (cur.events.some((e) => e.trigger === trigger)) return true;
-      const pid: string | null = cur.parentId;
-      cur = pid ? this.data.objects.find((o) => o.id === pid) : undefined;
-    }
-    return false;
+    return this.chain(id).some((x) => this.data.objects.find((o) => o.id === x)?.events.some((e) => e.trigger === trigger));
   }
 }

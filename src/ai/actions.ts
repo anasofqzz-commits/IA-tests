@@ -1,3 +1,4 @@
+import { Color } from "three";
 import { createObject, descendants, findState, uid } from "../core/scene-utils";
 import {
   BASE_STATE,
@@ -53,8 +54,8 @@ export const EDIT_SCENE_TOOL = {
             name: { type: "string", description: "add_object/add_state: nombre. update_object: nuevo nombre." },
             target: { type: "string", description: "Objeto (id o nombre) sobre el que actuar." },
             parent: {
-              type: ["string", "null"],
-              description: "add_object/set_parent: grupo padre (id o nombre), null para la raíz.",
+              type: "string",
+              description: "add_object/set_parent: grupo padre (id o nombre). Usa \"\" para sacarlo a la raíz.",
             },
             state: {
               type: "string",
@@ -131,6 +132,17 @@ const PROP_KEYS: (keyof Props)[] = [
   "anim",
 ];
 
+const isRoot = (v: unknown) => v == null || (typeof v === "string" && ["", "root", "raiz", "raíz", "null"].includes(v.trim().toLowerCase()));
+
+/** Acepta "#abc", "#aabbcc", "red", "rgb(...)"... y lo deja siempre como "#rrggbb". */
+function toHex(v: string): string | null {
+  const SENTINEL = 0x123456;
+  const c = new Color(SENTINEL);
+  c.setStyle(v.trim()); // si no lo entiende, avisa por consola y no cambia el color
+  if (c.getHex() === SENTINEL && !/^#?123456$/i.test(v.trim())) return null;
+  return "#" + c.getHexString();
+}
+
 function isVec3(v: unknown): v is [number, number, number] {
   return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && isFinite(n));
 }
@@ -150,7 +162,9 @@ function cleanProps(raw: unknown, base: Props, warn: (m: string) => void): Parti
       else if (isVec3(v)) out[key] = v;
       else warn(`${k} debe ser [x,y,z]`);
     } else if (key === "color" || key === "emissive") {
-      if (typeof v === "string") out[key] = v;
+      const hex = typeof v === "string" ? toHex(v) : null;
+      if (hex) out[key] = hex;
+      else warn(`${k} no es un color válido`);
     } else if (key === "visible") {
       out.visible = !!v;
     } else if (key === "anim") {
@@ -191,7 +205,7 @@ export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult 
           const o = createObject(type, typeof a.name === "string" ? a.name : undefined);
           o.base = { ...o.base, ...cleanProps(a.props, o.base, err) };
           if (typeof a.text === "string") o.text = a.text;
-          if (a.parent) {
+          if (!isRoot(a.parent)) {
             const p = findObj(a.parent);
             if (p) o.parentId = p.id;
             else err(`padre "${String(a.parent)}" no encontrado`);
@@ -224,7 +238,7 @@ export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult 
         case "set_parent": {
           const o = findObj(a.target);
           if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
-          if (a.parent == null) o.parentId = null;
+          if (isRoot(a.parent)) o.parentId = null;
           else {
             const p = findObj(a.parent);
             if (!p) return err(`padre "${String(a.parent)}" no encontrado`);

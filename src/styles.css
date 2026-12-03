@@ -222,3 +222,4 @@ kbd { margin-left: auto; color: var(--muted); }
 .status-on { color: #1d9b5a; }
 .status-connecting { color: #c58a00; }
 .status-off { color: var(--muted); }
+.save-error { background: #fff4e5; color: #8a5300; font-size: 12px; padding: 8px 14px; border-bottom: 1px solid #ffe0b2; }

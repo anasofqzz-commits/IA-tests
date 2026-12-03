@@ -1,11 +1,65 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AgentChat } from "../ai/AgentChat";
 import { sampleAgentScene } from "../core/sample";
-import { emptyScene, isLight, normalizeScene } from "../core/scene-utils";
-import { BASE_STATE, type SceneObject } from "../core/types";
+import { descendants, emptyScene, isLight, normalizeScene, resolveProps } from "../core/scene-utils";
+import { BASE_STATE, type SceneObject, type Vec3 } from "../core/types";
 import { I } from "./icons";
-import { useEditor } from "./store";
+import * as THREE from "three";
+import { useEditor, useEditorPick } from "./store";
+import { viewportApi } from "./Viewport";
 import { AddMenuItems, OBJECT_ITEMS, SHAPE_ITEMS, pickImage } from "./ToolRail";
+
+/**
+ * Mete un objeto en otro grupo (o en la raíz) sin que se mueva en pantalla:
+ * recalcula su posición, rotación y escala respecto al nuevo padre.
+ */
+function reparentKeepingPlace(id: string, parentId: string | null) {
+  const st = useEditor.getState();
+  const rt = viewportApi.runtime;
+  const obj = st.scene.objects.find((o) => o.id === id);
+  if (!obj || obj.parentId === parentId) return;
+  const node = rt?.getObject3D(id);
+  const parentNode = parentId ? rt?.getObject3D(parentId) : undefined;
+  if (!rt || !node || st.editingStateId !== BASE_STATE || st.playing) {
+    st.setParent(id, parentId);
+    return;
+  }
+  // Matrices de Base (las que se están viendo al editar en Base).
+  node.updateWorldMatrix(true, false);
+  const world = node.matrixWorld.clone();
+  const parentWorld = parentNode ? (parentNode.updateWorldMatrix(true, false), parentNode.matrixWorld.clone()) : new THREE.Matrix4();
+  const local = parentWorld.invert().multiply(world);
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  local.decompose(pos, quat, scl);
+  const e = new THREE.Euler().setFromQuaternion(quat);
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const D = 180 / Math.PI;
+  const light = isLight(obj.type);
+  const base = resolveProps(obj, BASE_STATE);
+  st.checkpoint();
+  st.setScene(
+    (s) => ({
+      ...s,
+      objects: s.objects.map((o) =>
+        o.id !== id
+          ? o
+          : {
+              ...o,
+              parentId,
+              base: {
+                ...base,
+                position: [r(pos.x), r(pos.y), r(pos.z)] as Vec3,
+                rotation: [r(e.x * D), r(e.y * D), r(e.z * D)] as Vec3,
+                scale: light ? base.scale : ([r(scl.x), r(scl.y), r(scl.z)] as Vec3),
+              },
+            },
+      ),
+    }),
+    { history: false },
+  );
+}
 
 export function downloadScene() {
   const s = useEditor.getState().scene;
@@ -51,7 +105,7 @@ function Popover({ button, children, className = "" }: { button: (toggle: () => 
 }
 
 export function LeftPanel({ onOpenMcp }: { onOpenMcp: () => void }) {
-  const { scene, setScene, leftTab, setLeftTab, toggleLeft, leftCollapsed, past, future, undo, redo } = useEditor();
+  const { saveError, scene, setScene, leftTab, setLeftTab, toggleLeft, leftCollapsed, past, future, undo, redo } = useEditorPick("saveError", "scene", "setScene", "leftTab", "setLeftTab", "toggleLeft", "leftCollapsed", "past", "future", "undo", "redo");
 
   if (leftCollapsed) {
     return (
@@ -101,6 +155,7 @@ export function LeftPanel({ onOpenMcp }: { onOpenMcp: () => void }) {
         </button>
       </header>
 
+      {saveError && <div className="save-error">{saveError}</div>}
       <div className="tabs">
         <button className={`tab ${leftTab === "agent" ? "on" : ""}`} onClick={() => setLeftTab("agent")}>
           Agente
@@ -167,12 +222,15 @@ function typeIcon(o: SceneObject) {
 }
 
 function Layers() {
-  const { scene, selectedId, select, setParent, updateObject, updateProps, editingStateId } = useEditor();
+  const { scene, selectedId, select, updateObject, updateProps, editingStateId } = useEditorPick("scene", "selectedId", "select", "updateObject", "updateProps", "editingStateId");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dropOn, setDropOn] = useState<string | null>(null);
 
-  const children = (pid: string | null) => scene.objects.filter((o) => o.parentId === pid);
+  const ids = new Set(scene.objects.map((o) => o.id));
+  // Raíz = sin padre o con un padre que ya no existe (así nunca se pierde una capa).
+  const children = (pid: string | null) =>
+    scene.objects.filter((o) => (pid === null ? !o.parentId || !ids.has(o.parentId) : o.parentId === pid));
 
   const row = (o: SceneObject, depth: number): ReactNode => {
     const kids = children(o.id);
@@ -191,11 +249,12 @@ function Layers() {
           }}
           onDragLeave={() => setDropOn(null)}
           onDrop={(e) => {
+            if (o.type !== "group") return; // solo los grupos aceptan capas
             e.preventDefault();
             e.stopPropagation();
             setDropOn(null);
             const id = e.dataTransfer.getData("text/plain");
-            if (id && id !== o.id) setParent(id, o.id);
+            if (id && id !== o.id && !descendants(scene, id).includes(o.id)) reparentKeepingPlace(id, o.id);
           }}
           onClick={() => select(o.id)}
           onDoubleClick={() => setRenaming(o.id)}
@@ -214,8 +273,9 @@ function Layers() {
             <input
               autoFocus
               defaultValue={o.name}
+              onKeyUp={(e) => e.key === "Escape" && setRenaming(null)}
               onBlur={(e) => {
-                updateObject(o.id, { name: e.target.value || o.name });
+                if (e.target.value && e.target.value !== o.name) updateObject(o.id, { name: e.target.value });
                 setRenaming(null);
               }}
               onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
@@ -244,8 +304,10 @@ function Layers() {
       className="layers"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
+        // Solo al soltar en el hueco vacío de la lista: sacar a la raíz.
+        if ((e.target as HTMLElement).closest(".layer")) return;
         const id = e.dataTransfer.getData("text/plain");
-        if (id) setParent(id, null);
+        if (id) reparentKeepingPlace(id, null);
       }}
       onClick={(e) => e.target === e.currentTarget && select(null)}
     >

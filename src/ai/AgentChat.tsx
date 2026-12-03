@@ -20,6 +20,17 @@ interface Msg {
   text: string;
 }
 
+function friendlyError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/failed to fetch|connection error|networkerror|load failed/i.test(msg)) {
+    return "No se pudo conectar con el proveedor. Revisa tu internet y la URL. Si es Ollama, arráncalo con OLLAMA_ORIGINS=*. Dentro de claude.ai el chat no puede salir a internet: usa la versión local (npm run dev).";
+  }
+  if (/401|invalid x-api-key|authentication|incorrect api key/i.test(msg)) return "La clave API no es válida. Revísala en los ajustes del agente.";
+  if (/429|rate limit/i.test(msg)) return "El proveedor dice que vas demasiado rápido o sin saldo. Espera un poco y vuelve a intentarlo.";
+  if (/404|model.*not.*found|not_found/i.test(msg)) return "Ese modelo no existe en este proveedor. Revisa el nombre del modelo.";
+  return msg;
+}
+
 function loadCfg(): AgentConfig {
   try {
     const c = JSON.parse(localStorage.getItem(CFG_KEY) ?? "");
@@ -51,7 +62,11 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
 
   const saveCfg = (c: AgentConfig) => {
     setCfg(c);
-    localStorage.setItem(CFG_KEY, JSON.stringify(c));
+    try {
+      localStorage.setItem(CFG_KEY, JSON.stringify(c));
+    } catch {
+      /* sin almacenamiento: la config dura hasta recargar */
+    }
     setMsgs([]);
   };
 
@@ -91,9 +106,7 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
         },
       }, ctrl.signal);
     } catch (e) {
-      if (!ctrl.signal.aborted) {
-        setMsgs((m) => [...m, { role: "error", text: e instanceof Error ? e.message : String(e) }]);
-      }
+      if (!ctrl.signal.aborted) setMsgs((m) => [...m, { role: "error", text: friendlyError(e) }]);
     } finally {
       setMsgs((m) => m.filter((x) => !(x.role === "assistant" && !x.text)));
       setBusy(false);

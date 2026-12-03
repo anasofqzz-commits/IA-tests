@@ -61,7 +61,11 @@ export async function createPlayer(
     const orbit = new OrbitControls(runtime.camera, runtime.renderer.domElement);
     orbit.target.set(...runtime.getScene().camera.target);
     orbit.enableDamping = true;
-    cleanupOrbit = runtime.onFrame(() => orbit.update()) as () => void;
+    const off = runtime.onFrame(() => orbit.update());
+    cleanupOrbit = () => {
+      off();
+      orbit.dispose();
+    };
   }
 
   return {

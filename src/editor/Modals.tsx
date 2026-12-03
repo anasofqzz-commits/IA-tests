@@ -28,9 +28,13 @@ function CopyBlock({ code }: { code: string }) {
       <button
         className="btn ghost sm"
         onClick={() => {
-          navigator.clipboard.writeText(code);
-          setOk(true);
-          setTimeout(() => setOk(false), 1500);
+          navigator.clipboard
+            .writeText(code)
+            .then(() => {
+              setOk(true);
+              setTimeout(() => setOk(false), 1500);
+            })
+            .catch(() => setOk(false));
         }}
       >
         {ok ? "¡Copiado!" : "Copiar"}
@@ -111,8 +115,10 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
         <button
           className="btn ghost"
           onClick={() => {
-            navigator.clipboard.writeText(JSON.stringify(useEditor.getState().scene));
-            setCopied(true);
+            navigator.clipboard
+              .writeText(JSON.stringify(useEditor.getState().scene))
+              .then(() => setCopied(true))
+              .catch(() => setCopied(false));
           }}
         >
           {copied ? "¡Copiado!" : "Copiar"}

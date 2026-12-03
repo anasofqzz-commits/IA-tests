@@ -43,7 +43,12 @@ wss.on("connection", (ws) => {
     msg.error ? p.reject(new Error(msg.error)) : p.resolve(msg.result);
   });
   ws.on("close", () => {
-    if (browser === ws) browser = null;
+    if (browser !== ws) return;
+    browser = null;
+    for (const [id, p] of pending) {
+      pending.delete(id);
+      p.reject(new Error("El editor se desconectó antes de responder."));
+    }
     log("editor desconectado");
   });
 });

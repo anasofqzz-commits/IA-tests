@@ -121,6 +121,8 @@ function parseActions(input: unknown): SceneAction[] | null {
 // Modelos que aceptan el reintento automático con otro modelo si el primero rechaza la petición.
 const FALLBACK_MODELS = ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"];
 
+const SUPPORTS_EFFORT = /^claude-(opus-5|sonnet-5|haiku-5|fable|mythos|opus-4-[5-9]|sonnet-4-6)/;
+
 class AnthropicSession implements AgentSession {
   private client: Anthropic;
   private history: Anthropic.Beta.BetaMessageParam[] = [];
@@ -130,6 +132,17 @@ class AnthropicSession implements AgentSession {
   }
 
   async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    // Si el turno falla a medias, se deshace entero para no dejar un tool_use sin respuesta.
+    const mark = this.history.length;
+    try {
+      await this.run(userText, sceneJson, cb, signal);
+    } catch (e) {
+      this.history.length = mark;
+      throw e;
+    }
+  }
+
+  private async run(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     this.history.push({ role: "user", content: userTurn(userText, sceneJson) });
     const model = this.cfg.model || PROVIDERS.anthropic.defaultModel;
     const fallback = FALLBACK_MODELS.includes(model);
@@ -140,9 +153,12 @@ class AnthropicSession implements AgentSession {
           model,
           max_tokens: 64000,
           system: SCENE_GUIDE,
-          output_config: { effort: "medium" },
+          // "effort" solo existe en modelos recientes; en otros daría error 400.
+          ...(SUPPORTS_EFFORT.test(model) ? { output_config: { effort: "medium" as const } } : {}),
           tools: [{ ...EDIT_SCENE_TOOL, eager_input_streaming: true }],
           messages: this.history,
+          // Reutiliza lo ya enviado en los siguientes pasos del bucle (más barato y rápido).
+          cache_control: { type: "ephemeral" },
           ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
         },
         { signal },
@@ -174,6 +190,9 @@ class AnthropicSession implements AgentSession {
       });
       this.history.push({ role: "user", content: results });
     }
+    // Se acabaron los pasos con una herramienta pendiente de respuesta del modelo: cerramos el turno.
+    this.history.push({ role: "assistant", content: "(He parado aquí: demasiados pasos seguidos.)" });
+    cb.onText("\n(He parado aquí para no gastar de más. Dime si sigo.)");
   }
 }
 
@@ -192,6 +211,16 @@ class OpenAICompatibleSession implements AgentSession {
   constructor(private cfg: AgentConfig) {}
 
   async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    const mark = this.history.length;
+    try {
+      await this.run(userText, sceneJson, cb, signal);
+    } catch (e) {
+      this.history.length = mark;
+      throw e;
+    }
+  }
+
+  private async run(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     const base = (this.cfg.baseUrl || PROVIDERS[this.cfg.provider].baseUrl).replace(/\/+$/, "");
     if (!base) throw new Error("Falta la URL del servidor.");
     if (!this.cfg.model) throw new Error("Escribe el nombre del modelo en Ajustes del agente.");
@@ -238,6 +267,8 @@ class OpenAICompatibleSession implements AgentSession {
         this.history.push({ role: "tool", tool_call_id: call.id, content });
       }
     }
+    this.history.push({ role: "assistant", content: "(He parado aquí: demasiados pasos seguidos.)" });
+    cb.onText("\n(He parado aquí para no gastar de más. Dime si sigo.)");
   }
 }
 

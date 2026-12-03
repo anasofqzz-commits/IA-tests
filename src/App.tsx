@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { LeftPanel } from "./editor/LeftPanel";
 import { ExportModal, McpModal, ShareModal } from "./editor/Modals";
 import { RightPanel } from "./editor/RightPanel";
-import { useEditor } from "./editor/store";
+import { useEditor, useEditorPick } from "./editor/store";
 import { ToolRail } from "./editor/ToolRail";
 import { Viewport } from "./editor/Viewport";
 
@@ -19,6 +19,8 @@ export function App() {
       const st = useEditor.getState();
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      // Mientras se reproduce solo valen Esc y P (para no editar a ciegas).
+      if (st.playing && k !== "escape" && k !== "p") return;
       if (mod && k === "z") {
         e.preventDefault();
         if (e.shiftKey) st.redo();
@@ -30,12 +32,13 @@ export function App() {
         e.preventDefault();
         st.duplicateObject(st.selectedId);
       } else if ((k === "delete" || k === "backspace") && st.selectedId) {
+        e.preventDefault();
         st.deleteObject(st.selectedId);
       } else if (k === "escape") {
         if (st.playing) st.setPlaying(false);
         else st.select(null);
         st.setTool("select");
-      } else if (!mod) {
+      } else if (!mod && !e.altKey) {
         if (k === "v") st.setTool("select");
         else if (k === "w" || k === "g") st.setGizmo("translate");
         else if (k === "e" || k === "r") st.setGizmo(k === "e" ? "rotate" : "scale");
@@ -65,7 +68,7 @@ export function App() {
 }
 
 function GizmoSwitch() {
-  const { gizmo, setGizmo, selectedId, playing } = useEditor();
+  const { gizmo, setGizmo, selectedId, playing } = useEditorPick("gizmo", "setGizmo", "selectedId", "playing");
   if (!selectedId || playing) return null;
   return (
     <div className="gizmo-switch">

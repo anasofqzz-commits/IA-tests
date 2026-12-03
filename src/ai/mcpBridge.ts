@@ -16,6 +16,14 @@ interface BridgeState {
 }
 
 let ws: WebSocket | null = null;
+
+function safeGet(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 let retry = 0;
 let wanted = false;
 
@@ -44,14 +52,24 @@ function handle(type: string, payload: Record<string, unknown> | undefined): unk
 
 export const useBridge = create<BridgeState>((set, get) => ({
   status: "off",
-  url: localStorage.getItem("foundly-studio:mcp-url") ?? "ws://127.0.0.1:4777",
+  url: safeGet("foundly-studio:mcp-url") ?? "ws://127.0.0.1:4777",
   lastAction: "",
   connect: (url = get().url) => {
     wanted = true;
-    localStorage.setItem("foundly-studio:mcp-url", url);
+    try {
+      localStorage.setItem("foundly-studio:mcp-url", url);
+    } catch {
+      /* navegador sin almacenamiento: no pasa nada */
+    }
     ws?.close();
     set({ status: "connecting", url });
-    const sock = new WebSocket(url);
+    let sock: WebSocket;
+    try {
+      sock = new WebSocket(url);
+    } catch {
+      wanted = false;
+      return set({ status: "off" }); // URL no válida o bloqueada
+    }
     ws = sock;
     sock.onopen = () => {
       retry = 0;

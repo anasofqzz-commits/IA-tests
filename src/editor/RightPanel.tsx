@@ -14,7 +14,7 @@ import {
   type Vec3,
 } from "../core/types";
 import { I } from "./icons";
-import { selectedObject, useEditor } from "./store";
+import { selectedObject, useEditor, useEditorPick } from "./store";
 import { viewportApi } from "./Viewport";
 
 const TRIGGER_LABELS: Record<EventTrigger, string> = {
@@ -43,7 +43,6 @@ function Num({
   label,
   min,
   max,
-  onScrubStart,
 }: {
   value: number;
   onChange: (v: number, live?: boolean) => void;
@@ -51,7 +50,6 @@ function Num({
   label?: string;
   min?: number;
   max?: number;
-  onScrubStart?: () => void;
 }) {
   const [text, setText] = useState(String(value));
   const focused = useRef(false);
@@ -63,7 +61,8 @@ function Num({
   const scrub = (e: React.PointerEvent) => {
     const startX = e.clientX;
     const start = value;
-    onScrubStart?.();
+    // Un solo paso de deshacer por arrastre; los cambios intermedios van con live=true.
+    useEditor.getState().checkpoint();
     const move = (ev: PointerEvent) => {
       const v = clamp(start + Math.round((ev.clientX - startX) / 2) * step);
       onChange(Math.round(v * 1000) / 1000, true);
@@ -89,9 +88,9 @@ function Num({
         onChange={(e) => setText(e.target.value)}
         onBlur={() => {
           focused.current = false;
-          const v = parseFloat(text);
-          if (isFinite(v) && v !== value) onChange(clamp(v));
-          else setText(String(value));
+          const v = parseFloat(text.replace(",", "."));
+          if (isFinite(v) && clamp(v) !== value) onChange(clamp(v));
+          setText(String(Math.round((isFinite(v) ? clamp(v) : value) * 1000) / 1000));
         }}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
@@ -99,13 +98,13 @@ function Num({
   );
 }
 
-function Color({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function Color({ value, onChange }: { value: string; onChange: (v: string, live?: boolean) => void }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value.replace("#", "").toUpperCase()), [value]);
   return (
     <div className="color">
-      <label className="swatch" style={{ background: value }}>
-        <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+      <label className="swatch" style={{ background: value }} onPointerDown={() => useEditor.getState().checkpoint()}>
+        <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000"} onChange={(e) => onChange(e.target.value, true)} />
       </label>
       <input
         className="hex"
@@ -189,7 +188,7 @@ export function RightPanel({ onShare, onExport }: { onShare: () => void; onExpor
 }
 
 function StatesBar() {
-  const { scene, editingStateId, setEditingState, addState, playing } = useEditor();
+  const { scene, editingStateId, setEditingState, addState, playing } = useEditorPick("scene", "editingStateId", "setEditingState", "addState", "playing");
   return (
     <section className="section states">
       <header>
@@ -218,16 +217,16 @@ function StatesBar() {
 }
 
 function PagePanel() {
-  const { scene, setScene, editingStateId, setEditingState } = useEditor();
+  const { scene, setScene, editingStateId, setEditingState } = useEditorPick("scene", "setScene", "editingStateId", "setEditingState");
   const [snapOpen, setSnapOpen] = useState(false);
-  const set = (patch: Partial<typeof scene>) => setScene((s) => ({ ...s, ...patch }));
+  const set = (patch: Partial<typeof scene>, live?: boolean) => setScene((s) => ({ ...s, ...patch }), { history: !live });
   const editing = scene.states.find((s) => s.id === editingStateId);
 
   return (
     <>
       <Section title="Página">
         <Row label="Color de fondo">
-          <Color value={scene.background} onChange={(background) => set({ background })} />
+          <Color value={scene.background} onChange={(background, l) => set({ background }, l)} />
         </Row>
         <Row label="Perfil">
           <select value={scene.colorProfile} onChange={(e) => set({ colorProfile: e.target.value as "sRGB" | "Linear" })}>
@@ -261,7 +260,7 @@ function PagePanel() {
       </section>
       <Section title="Luz y entorno">
         <Row label="Ambiente">
-          <Num value={scene.ambient} step={0.05} min={0} onChange={(ambient) => set({ ambient })} />
+          <Num value={scene.ambient} step={0.05} min={0} onChange={(ambient, l) => set({ ambient }, l)} />
         </Row>
         <Row label="Reflejos">
           <input type="checkbox" checked={scene.environment} onChange={(e) => set({ environment: e.target.checked })} />
@@ -286,6 +285,7 @@ function PagePanel() {
             <Row label="Nombre">
               <input
                 value={editing.name}
+                onFocus={() => useEditor.getState().checkpoint()}
                 onChange={(e) =>
                   setScene((s) => ({ ...s, states: s.states.map((x) => (x.id === editing.id ? { ...x, name: e.target.value } : x)) }), {
                     history: false,
@@ -298,7 +298,9 @@ function PagePanel() {
                 value={editing.duration}
                 step={0.05}
                 min={0}
-                onChange={(duration) => setScene((s) => ({ ...s, states: s.states.map((x) => (x.id === editing.id ? { ...x, duration } : x)) }))}
+                onChange={(duration, l) =>
+                  setScene((s) => ({ ...s, states: s.states.map((x) => (x.id === editing.id ? { ...x, duration } : x)) }), { history: !l })
+                }
               />
             </Row>
             <Row label="Curva">
@@ -346,7 +348,7 @@ function PagePanel() {
 }
 
 function Inspector({ obj }: { obj: SceneObject }) {
-  const { scene, editingStateId, updateProps, updateObject, resetOverride, deleteObject, duplicateObject, checkpoint } = useEditor();
+  const { scene, editingStateId, updateProps, updateObject, resetOverride, deleteObject, duplicateObject } = useEditorPick("scene", "editingStateId", "updateProps", "updateObject", "resetOverride", "deleteObject", "duplicateObject");
   const p = resolveProps(obj, editingStateId);
   const ov = editingStateId === BASE_STATE ? {} : (obj.overrides[editingStateId] ?? {});
   const isOv = (k: keyof Props) => k in ov;
@@ -365,7 +367,7 @@ function Inspector({ obj }: { obj: SceneObject }) {
     return (
       <div className="vec">
         {(["X", "Y", "Z"] as const).map((axis, i) => (
-          <Num key={axis} label={axis} value={v[i]} step={step} onChange={upd(i)} onScrubStart={checkpoint} />
+          <Num key={axis} label={axis} value={v[i]} step={step} onChange={upd(i)} />
         ))}
       </div>
     );
@@ -375,7 +377,7 @@ function Inspector({ obj }: { obj: SceneObject }) {
     <>
       <section className="section">
         <div className="obj-head">
-          <input className="obj-name" value={obj.name} onChange={(e) => updateObject(obj.id, { name: e.target.value })} />
+          <input className="obj-name" value={obj.name} onChange={(e) => updateObject(obj.id, { name: e.target.value }, { history: false })} onFocus={() => useEditor.getState().checkpoint()} />
           <span className="obj-type">{TYPE_LABELS[obj.type]}</span>
           <button className="icon-btn sm" title="Duplicar (Ctrl D)" onClick={() => duplicateObject(obj.id)}>
             <I.copy />
@@ -405,14 +407,19 @@ function Inspector({ obj }: { obj: SceneObject }) {
 
       {obj.type === "text" && (
         <Section title="Texto">
-          <textarea className="text-content" value={obj.text ?? ""} onChange={(e) => updateObject(obj.id, { text: e.target.value })} />
+          <textarea
+            className="text-content"
+            value={obj.text ?? ""}
+            onFocus={() => useEditor.getState().checkpoint()}
+            onChange={(e) => updateObject(obj.id, { text: e.target.value }, { history: false })}
+          />
         </Section>
       )}
 
       {(mesh || light) && (
         <Section title={light ? "Luz" : "Material"}>
           <Row label="Color" overridden={isOv("color")} onReset={reset("color")}>
-            <Color value={p.color} onChange={(color) => set({ color })} />
+            <Color value={p.color} onChange={(color, l) => set({ color }, l)} />
           </Row>
           {light ? (
             <Row label="Intensidad" overridden={isOv("intensity")} onReset={reset("intensity")}>
@@ -430,7 +437,7 @@ function Inspector({ obj }: { obj: SceneObject }) {
                 <Num value={p.metalness} step={0.01} min={0} max={1} onChange={(metalness, l) => set({ metalness }, l)} />
               </Row>
               <Row label="Brillo" overridden={isOv("emissive") || isOv("emissiveIntensity")} onReset={() => (resetOverride(obj.id, "emissive"), resetOverride(obj.id, "emissiveIntensity"))}>
-                <Color value={p.emissive} onChange={(emissive) => set({ emissive })} />
+                <Color value={p.emissive} onChange={(emissive, l) => set({ emissive }, l)} />
                 <Num value={p.emissiveIntensity} step={0.05} min={0} onChange={(emissiveIntensity, l) => set({ emissiveIntensity }, l)} />
               </Row>
             </>

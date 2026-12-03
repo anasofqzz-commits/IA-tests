@@ -3,7 +3,7 @@ import { sampleAgentScene } from "../core/sample";
 import { emptyScene, TYPE_LABELS } from "../core/scene-utils";
 import type { ObjectType, Props } from "../core/types";
 import { I } from "./icons";
-import { useEditor } from "./store";
+import { useEditor, useEditorPick } from "./store";
 import { viewportApi } from "./Viewport";
 
 type Item = { label: string; type: ObjectType; props?: Partial<Props>; name?: string };
@@ -108,7 +108,7 @@ function RailButton({
 }
 
 export function ToolRail() {
-  const { tool, setTool, playing, setPlaying } = useEditor();
+  const { tool, setTool, playing, setPlaying } = useEditorPick("tool", "setTool", "playing", "setPlaying");
   const [flash, setFlash] = useState("");
 
   const saveFrame = () => {

@@ -4,6 +4,8 @@ Editor 3D de animaciones propio y gratis, hecho para crear el agente animado de 
 (y lo que queráis) **sin gastar tokens en animaciones**: diseñáis en el editor, exportáis un
 `.json` y en la web solo hace falta `agente.play("hablando")`.
 
+![Foundly Studio](docs/preview.png)
+
 ## Arrancar
 
 ```bash

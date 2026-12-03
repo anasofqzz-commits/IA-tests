@@ -1,0 +1,204 @@
+import { create } from "zustand";
+import { sampleAgentScene } from "../core/sample";
+import { createObject, descendants, normalizeScene, uid } from "../core/scene-utils";
+import { BASE_STATE, type ObjectType, type Props, type Scene, type SceneObject } from "../core/types";
+
+export type Tool = "select" | "frame" | "shape" | "object" | "text" | "image" | "comment";
+export type GizmoMode = "translate" | "rotate" | "scale";
+export type LeftTab = "agent" | "layers";
+
+const STORAGE_KEY = "foundly-studio:scene";
+const HISTORY_LIMIT = 100;
+
+function loadInitial(): Scene {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return normalizeScene(JSON.parse(raw));
+  } catch {
+    /* escena guardada rota: empezamos con el ejemplo */
+  }
+  return sampleAgentScene();
+}
+
+interface EditorState {
+  scene: Scene;
+  selectedId: string | null;
+  /** Estado en el que se están editando las propiedades ("base" o id de estado). */
+  editingStateId: string;
+  playing: boolean;
+  tool: Tool;
+  gizmo: GizmoMode;
+  leftTab: LeftTab;
+  leftCollapsed: boolean;
+  zoom: number;
+  past: Scene[];
+  future: Scene[];
+
+  /** Cambia la escena. Con history=false no crea un paso de deshacer (p. ej. mientras arrastras). */
+  setScene: (next: Scene | ((s: Scene) => Scene), opts?: { history?: boolean }) => void;
+  checkpoint: () => void;
+  undo: () => void;
+  redo: () => void;
+
+  select: (id: string | null) => void;
+  setTool: (t: Tool) => void;
+  setGizmo: (g: GizmoMode) => void;
+  setLeftTab: (t: LeftTab) => void;
+  toggleLeft: () => void;
+  setPlaying: (p: boolean) => void;
+  setEditingState: (id: string) => void;
+  setZoom: (z: number) => void;
+
+  addObject: (type: ObjectType, extra?: Partial<SceneObject>, props?: Partial<Props>) => string;
+  updateObject: (id: string, patch: Partial<Omit<SceneObject, "base">>) => void;
+  /** Cambia propiedades en el estado que se está editando. */
+  updateProps: (id: string, props: Partial<Props>, opts?: { history?: boolean }) => void;
+  resetOverride: (id: string, key: keyof Props) => void;
+  deleteObject: (id: string) => void;
+  duplicateObject: (id: string) => void;
+  setParent: (id: string, parentId: string | null) => void;
+  addState: (name?: string) => string;
+  newScene: (scene: Scene) => void;
+}
+
+export const useEditor = create<EditorState>((set, get) => ({
+  scene: loadInitial(),
+  selectedId: null,
+  editingStateId: BASE_STATE,
+  playing: false,
+  tool: "select",
+  gizmo: "translate",
+  leftTab: "agent",
+  leftCollapsed: false,
+  zoom: 100,
+  past: [],
+  future: [],
+
+  setScene: (next, opts) =>
+    set((st) => {
+      const scene = typeof next === "function" ? next(st.scene) : next;
+      if (scene === st.scene) return {};
+      const history = opts?.history ?? true;
+      return {
+        scene,
+        past: history ? [...st.past, st.scene].slice(-HISTORY_LIMIT) : st.past,
+        future: history ? [] : st.future,
+      };
+    }),
+  checkpoint: () => set((st) => ({ past: [...st.past, st.scene].slice(-HISTORY_LIMIT), future: [] })),
+  undo: () =>
+    set((st) => {
+      const prev = st.past[st.past.length - 1];
+      if (!prev) return {};
+      return { scene: prev, past: st.past.slice(0, -1), future: [st.scene, ...st.future] };
+    }),
+  redo: () =>
+    set((st) => {
+      const [next, ...rest] = st.future;
+      if (!next) return {};
+      return { scene: next, past: [...st.past, st.scene], future: rest };
+    }),
+
+  select: (id) => set({ selectedId: id }),
+  setTool: (tool) => set({ tool }),
+  setGizmo: (gizmo) => set({ gizmo }),
+  setLeftTab: (leftTab) => set({ leftTab, leftCollapsed: false }),
+  toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
+  setPlaying: (playing) => set({ playing, tool: "select" }),
+  setEditingState: (editingStateId) => set({ editingStateId }),
+  setZoom: (zoom) => set({ zoom }),
+
+  addObject: (type, extra, props) => {
+    const o = { ...createObject(type, undefined, props), ...extra };
+    const sel = get().scene.objects.find((x) => x.id === get().selectedId);
+    if (!extra?.parentId && sel?.type === "group") o.parentId = sel.id;
+    get().setScene((s) => ({ ...s, objects: [...s.objects, o] }));
+    set({ selectedId: o.id, tool: "select" });
+    return o.id;
+  },
+  updateObject: (id, patch) =>
+    get().setScene((s) => ({ ...s, objects: s.objects.map((o) => (o.id === id ? { ...o, ...patch } : o)) })),
+  updateProps: (id, props, opts) => {
+    const stateId = get().editingStateId;
+    get().setScene(
+      (s) => ({
+        ...s,
+        objects: s.objects.map((o) => {
+          if (o.id !== id) return o;
+          if (stateId === BASE_STATE) return { ...o, base: { ...o.base, ...props } };
+          return { ...o, overrides: { ...o.overrides, [stateId]: { ...o.overrides[stateId], ...props } } };
+        }),
+      }),
+      opts,
+    );
+  },
+  resetOverride: (id, key) => {
+    const stateId = get().editingStateId;
+    get().setScene((s) => ({
+      ...s,
+      objects: s.objects.map((o) => {
+        if (o.id !== id || !o.overrides[stateId]) return o;
+        const ov = { ...o.overrides[stateId] };
+        delete ov[key];
+        return { ...o, overrides: { ...o.overrides, [stateId]: ov } };
+      }),
+    }));
+  },
+  deleteObject: (id) => {
+    const ids = new Set(descendants(get().scene, id));
+    get().setScene((s) => ({ ...s, objects: s.objects.filter((o) => !ids.has(o.id)) }));
+    if (ids.has(get().selectedId ?? "")) set({ selectedId: null });
+  },
+  duplicateObject: (id) => {
+    const scene = get().scene;
+    const ids = descendants(scene, id);
+    const map = new Map(ids.map((x) => [x, uid()]));
+    const copies = scene.objects
+      .filter((o) => map.has(o.id))
+      .map((o) => ({
+        ...structuredClone(o),
+        id: map.get(o.id)!,
+        parentId: o.id === id ? o.parentId : (map.get(o.parentId!) ?? o.parentId),
+        name: o.id === id ? `${o.name} copia` : o.name,
+      }));
+    const root = copies[0];
+    root.base = { ...root.base, position: [root.base.position[0] + 0.5, root.base.position[1], root.base.position[2]] };
+    get().setScene((s) => ({ ...s, objects: [...s.objects, ...copies] }));
+    set({ selectedId: root.id });
+  },
+  setParent: (id, parentId) => {
+    if (parentId && descendants(get().scene, id).includes(parentId)) return;
+    get().updateObject(id, { parentId });
+  },
+  addState: (name) => {
+    const n = get().scene.states.length + 1;
+    const st = { id: uid("s"), name: name ?? `Estado ${n}`, duration: 0.5, easing: "easeInOut" as const };
+    get().setScene((s) => ({ ...s, states: [...s.states, st] }));
+    set({ editingStateId: st.id });
+    return st.id;
+  },
+  newScene: (scene) =>
+    set((st) => ({
+      scene,
+      selectedId: null,
+      editingStateId: BASE_STATE,
+      past: [...st.past, st.scene].slice(-HISTORY_LIMIT),
+      future: [],
+    })),
+}));
+
+// Autoguardado en el navegador.
+let saveTimer = 0;
+useEditor.subscribe((st, prev) => {
+  if (st.scene === prev.scene) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(st.scene));
+    } catch {
+      /* sin espacio (imágenes grandes): se puede exportar a mano */
+    }
+  }, 400);
+});
+
+export const selectedObject = (s: EditorState) => s.scene.objects.find((o) => o.id === s.selectedId) ?? null;

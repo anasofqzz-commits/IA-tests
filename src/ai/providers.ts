@@ -1,0 +1,246 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { EDIT_SCENE_TOOL, SCENE_GUIDE, type SceneAction } from "./actions";
+
+/**
+ * Conexión con agentes de IA. Claude va por el SDK oficial; el resto por cualquier
+ * API compatible con OpenAI (OpenAI, Gemini, OpenRouter, Groq, Ollama, LM Studio...).
+ * La clave se guarda solo en este navegador (localStorage) y se manda directo al proveedor.
+ */
+
+export type ProviderId = "anthropic" | "openai" | "gemini" | "openrouter" | "groq" | "ollama" | "custom";
+
+export interface ProviderInfo {
+  label: string;
+  kind: "anthropic" | "openai-compatible";
+  baseUrl: string;
+  defaultModel: string;
+  modelHint: string;
+  needsKey: boolean;
+  keyHelp: string;
+}
+
+export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
+  anthropic: {
+    label: "Claude (Anthropic)",
+    kind: "anthropic",
+    baseUrl: "",
+    defaultModel: "claude-opus-5-5",
+    modelHint: "claude-opus-5-5",
+    needsKey: true,
+    keyHelp: "Crea una clave en platform.claude.com → API keys.",
+  },
+  openai: {
+    label: "OpenAI",
+    kind: "openai-compatible",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "",
+    modelHint: "nombre del modelo de OpenAI",
+    needsKey: true,
+    keyHelp: "Crea una clave en platform.openai.com.",
+  },
+  gemini: {
+    label: "Google Gemini",
+    kind: "openai-compatible",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "",
+    modelHint: "nombre del modelo de Gemini",
+    needsKey: true,
+    keyHelp: "Crea una clave en aistudio.google.com.",
+  },
+  openrouter: {
+    label: "OpenRouter (cientos de modelos)",
+    kind: "openai-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "",
+    modelHint: "ej. proveedor/modelo",
+    needsKey: true,
+    keyHelp: "Crea una clave en openrouter.ai/keys.",
+  },
+  groq: {
+    label: "Groq",
+    kind: "openai-compatible",
+    baseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: "",
+    modelHint: "nombre del modelo en Groq",
+    needsKey: true,
+    keyHelp: "Crea una clave en console.groq.com.",
+  },
+  ollama: {
+    label: "Ollama (local, gratis)",
+    kind: "openai-compatible",
+    baseUrl: "http://localhost:11434/v1",
+    defaultModel: "",
+    modelHint: "un modelo con herramientas, ej. qwen o llama",
+    needsKey: false,
+    keyHelp: "Arranca Ollama con OLLAMA_ORIGINS=* para que el navegador pueda llamarlo.",
+  },
+  custom: {
+    label: "Otro (compatible con OpenAI)",
+    kind: "openai-compatible",
+    baseUrl: "",
+    defaultModel: "",
+    modelHint: "modelo",
+    needsKey: false,
+    keyHelp: "Cualquier servidor con /chat/completions y herramientas (LM Studio, vLLM, Mistral...).",
+  },
+};
+
+export interface AgentConfig {
+  provider: ProviderId;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+}
+
+export interface TurnCallbacks {
+  /** Texto del modelo a medida que llega. */
+  onText: (delta: string) => void;
+  /** El modelo quiere aplicar acciones; devuelve el resumen para el modelo. */
+  onActions: (actions: SceneAction[]) => string;
+}
+
+export interface AgentSession {
+  send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal): Promise<void>;
+}
+
+const MAX_STEPS = 8;
+
+const userTurn = (text: string, sceneJson: string) =>
+  `<escena_actual>\n${sceneJson}\n</escena_actual>\n\n${text}`;
+
+function parseActions(input: unknown): SceneAction[] | null {
+  const a = (input as { actions?: unknown } | null)?.actions;
+  if (!Array.isArray(a) || !a.every((x) => x && typeof x === "object" && typeof (x as SceneAction).op === "string")) {
+    return null;
+  }
+  return a as SceneAction[];
+}
+
+// ---------- Claude ----------
+
+// Modelos que aceptan el reintento automático con otro modelo si el primero rechaza la petición.
+const FALLBACK_MODELS = ["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"];
+
+class AnthropicSession implements AgentSession {
+  private client: Anthropic;
+  private history: Anthropic.Beta.BetaMessageParam[] = [];
+
+  constructor(private cfg: AgentConfig) {
+    this.client = new Anthropic({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true });
+  }
+
+  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    this.history.push({ role: "user", content: userTurn(userText, sceneJson) });
+    const model = this.cfg.model || PROVIDERS.anthropic.defaultModel;
+    const fallback = FALLBACK_MODELS.includes(model);
+
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const stream = this.client.beta.messages.stream(
+        {
+          model,
+          max_tokens: 64000,
+          system: SCENE_GUIDE,
+          output_config: { effort: "medium" },
+          tools: [{ ...EDIT_SCENE_TOOL, eager_input_streaming: true }],
+          messages: this.history,
+          ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+        },
+        { signal },
+      );
+      stream.on("text", (t) => cb.onText(t));
+      const msg = await stream.finalMessage();
+      this.history.push({ role: "assistant", content: msg.content });
+
+      if (msg.stop_reason === "refusal") {
+        throw new Error("El modelo ha rechazado esta petición. Prueba a reformularla.");
+      }
+      const toolUses = msg.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+      if (!toolUses.length) return;
+      if (msg.stop_reason === "max_tokens") {
+        throw new Error("La respuesta se cortó por longitud antes de terminar las acciones. Pide algo más pequeño.");
+      }
+
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = toolUses.map((tu) => {
+        const actions = parseActions(tu.input);
+        if (!actions) {
+          return {
+            type: "tool_result",
+            tool_use_id: tu.id,
+            is_error: true,
+            content: "INVALID_JSON: 'actions' debe ser un array de objetos con 'op'.",
+          };
+        }
+        return { type: "tool_result", tool_use_id: tu.id, content: cb.onActions(actions) };
+      });
+      this.history.push({ role: "user", content: results });
+    }
+  }
+}
+
+// ---------- Compatibles con OpenAI ----------
+
+interface OAMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+}
+
+class OpenAICompatibleSession implements AgentSession {
+  private history: OAMessage[] = [{ role: "system", content: SCENE_GUIDE }];
+
+  constructor(private cfg: AgentConfig) {}
+
+  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    const base = (this.cfg.baseUrl || PROVIDERS[this.cfg.provider].baseUrl).replace(/\/+$/, "");
+    if (!base) throw new Error("Falta la URL del servidor.");
+    if (!this.cfg.model) throw new Error("Escribe el nombre del modelo en Ajustes del agente.");
+    this.history.push({ role: "user", content: userTurn(userText, sceneJson) });
+
+    const tool = {
+      type: "function",
+      function: {
+        name: EDIT_SCENE_TOOL.name,
+        description: EDIT_SCENE_TOOL.description,
+        parameters: EDIT_SCENE_TOOL.input_schema,
+      },
+    };
+
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          ...(this.cfg.apiKey ? { Authorization: `Bearer ${this.cfg.apiKey}` } : {}),
+        },
+        body: JSON.stringify({ model: this.cfg.model, messages: this.history, tools: [tool] }),
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Error ${res.status} del proveedor: ${body.slice(0, 300)}`);
+      }
+      const data = await res.json();
+      const m = data.choices?.[0]?.message as OAMessage | undefined;
+      if (!m) throw new Error("Respuesta vacía del proveedor.");
+      this.history.push({ role: "assistant", content: m.content ?? null, tool_calls: m.tool_calls });
+      if (m.content) cb.onText(m.content);
+      if (!m.tool_calls?.length) return;
+
+      for (const call of m.tool_calls) {
+        let content: string;
+        try {
+          const actions = parseActions(JSON.parse(call.function.arguments || "{}"));
+          content = actions ? cb.onActions(actions) : "INVALID_JSON: 'actions' debe ser un array de objetos con 'op'.";
+        } catch {
+          content = "INVALID_JSON: argumentos no son JSON válido.";
+        }
+        this.history.push({ role: "tool", tool_call_id: call.id, content });
+      }
+    }
+  }
+}
+
+export function createSession(cfg: AgentConfig): AgentSession {
+  return PROVIDERS[cfg.provider].kind === "anthropic" ? new AnthropicSession(cfg) : new OpenAICompatibleSession(cfg);
+}

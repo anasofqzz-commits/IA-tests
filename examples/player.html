@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Foundly — reproductor de ejemplo</title>
+    <style>
+      body { margin: 0; font-family: system-ui, sans-serif; background: linear-gradient(160deg, #f6f3ff, #ffe9f6); min-height: 100vh; display: grid; place-items: center; }
+      .card { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+      #agente { width: 420px; height: 420px; }
+      .buttons { display: flex; gap: 8px; }
+      button { border: 0; background: #fff; padding: 10px 18px; border-radius: 999px; font-size: 15px; cursor: pointer; box-shadow: 0 2px 10px rgba(60, 30, 120, 0.08); }
+      button:hover { background: #efeaff; }
+      p { color: #6b6878; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div id="agente"></div>
+      <div class="buttons" id="botones"></div>
+      <p>Haz clic en el agente para ponerlo feliz.</p>
+    </div>
+    <script type="module">
+      // En desarrollo se importa el código fuente. En tu web usa el archivo construido:
+      //   import { createPlayer } from "./foundly-player.js";
+      import { createPlayer } from "/src/player/index.ts";
+
+      const agente = await createPlayer(document.getElementById("agente"), "/examples/agente.foundly.json", {
+        transparent: true,
+      });
+
+      for (const estado of ["base", ...agente.states()]) {
+        const b = document.createElement("button");
+        b.textContent = estado;
+        b.onclick = () => agente.play(estado);
+        document.getElementById("botones").append(b);
+      }
+
+      agente.on((e) => console.log("evento:", e.trigger, e.objectName));
+      window.agente = agente; // para probar desde la consola: agente.play("hablando")
+    </script>
+  </body>
+</html>

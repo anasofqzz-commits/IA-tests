@@ -1,0 +1,696 @@
+{
+  "format": "foundly-scene",
+  "version": 1,
+  "name": "Agente Foundly",
+  "background": "#f4f2fb",
+  "ambient": 0.8,
+  "environment": true,
+  "shadows": true,
+  "camera": {
+    "position": [
+      0,
+      2.3,
+      6.2
+    ],
+    "target": [
+      0,
+      1.25,
+      0
+    ],
+    "fov": 38
+  },
+  "states": [
+    {
+      "id": "s_tk1m4o0",
+      "name": "hablando",
+      "duration": 0.35,
+      "easing": "easeOut"
+    },
+    {
+      "id": "s_2t40732",
+      "name": "pensando",
+      "duration": 0.6,
+      "easing": "easeInOut"
+    },
+    {
+      "id": "s_7ftowpb",
+      "name": "feliz",
+      "duration": 0.7,
+      "easing": "spring"
+    }
+  ],
+  "startStateId": "base",
+  "objects": [
+    {
+      "id": "o_xaw840l",
+      "name": "Sol",
+      "type": "directionalLight",
+      "parentId": null,
+      "base": {
+        "position": [
+          2.5,
+          6,
+          4
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "color": "#ffffff",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 2,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    },
+    {
+      "id": "o_o620l1a",
+      "name": "Suelo",
+      "type": "plane",
+      "parentId": null,
+      "base": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          -90,
+          0,
+          0
+        ],
+        "scale": [
+          6,
+          6,
+          1
+        ],
+        "color": "#ebe7fa",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    },
+    {
+      "id": "o_igwc810",
+      "name": "Agente",
+      "type": "group",
+      "parentId": null,
+      "base": {
+        "position": [
+          0,
+          1.25,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "color": "#7c5cff",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "float",
+          "amount": 0.08,
+          "speed": 0.4
+        }
+      },
+      "overrides": {
+        "s_2t40732": {
+          "rotation": [
+            0,
+            0,
+            7
+          ]
+        },
+        "s_7ftowpb": {
+          "anim": {
+            "type": "float",
+            "amount": 0.16,
+            "speed": 1.3
+          }
+        }
+      },
+      "events": [
+        {
+          "id": "e_4f4nc6w",
+          "trigger": "click",
+          "stateId": "s_7ftowpb"
+        },
+        {
+          "id": "e_24exnbw",
+          "trigger": "mouseLeave",
+          "stateId": "base"
+        }
+      ]
+    },
+    {
+      "id": "o_unuoya0",
+      "name": "Cuerpo",
+      "type": "sphere",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1.45,
+          1.35,
+          1.3
+        ],
+        "color": "#7c5cff",
+        "opacity": 1,
+        "roughness": 0.28,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    },
+    {
+      "id": "o_z6i59mo",
+      "name": "Cara",
+      "type": "sphere",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0,
+          0.06,
+          0.42
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          0.72,
+          0.5
+        ],
+        "color": "#1b1530",
+        "opacity": 1,
+        "roughness": 0.12,
+        "metalness": 0.2,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    },
+    {
+      "id": "o_zb5za6f",
+      "name": "Ojo izquierdo",
+      "type": "sphere",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          -0.2,
+          0.12,
+          0.66
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.15,
+          0.24,
+          0.08
+        ],
+        "color": "#9ef0ff",
+        "opacity": 1,
+        "roughness": 0.2,
+        "metalness": 0,
+        "emissive": "#6fe6ff",
+        "emissiveIntensity": 1.4,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "blink",
+          "amount": 0.1,
+          "speed": 0.28
+        }
+      },
+      "overrides": {
+        "s_2t40732": {
+          "position": [
+            -0.13,
+            0.19,
+            0.66
+          ],
+          "scale": [
+            0.15,
+            0.2,
+            0.08
+          ]
+        },
+        "s_7ftowpb": {
+          "scale": [
+            0.17,
+            0.07,
+            0.08
+          ]
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_1n7qhoy",
+      "name": "Ojo derecho",
+      "type": "sphere",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0.2,
+          0.12,
+          0.66
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.15,
+          0.24,
+          0.08
+        ],
+        "color": "#9ef0ff",
+        "opacity": 1,
+        "roughness": 0.2,
+        "metalness": 0,
+        "emissive": "#6fe6ff",
+        "emissiveIntensity": 1.4,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "blink",
+          "amount": 0.1,
+          "speed": 0.28
+        }
+      },
+      "overrides": {
+        "s_2t40732": {
+          "position": [
+            0.27,
+            0.19,
+            0.66
+          ],
+          "scale": [
+            0.15,
+            0.2,
+            0.08
+          ]
+        },
+        "s_7ftowpb": {
+          "scale": [
+            0.17,
+            0.07,
+            0.08
+          ]
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_zbe46me",
+      "name": "Boca",
+      "type": "box",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0,
+          -0.14,
+          0.66
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.2,
+          0.04,
+          0.04
+        ],
+        "color": "#9ef0ff",
+        "opacity": 1,
+        "roughness": 0.2,
+        "metalness": 0,
+        "emissive": "#6fe6ff",
+        "emissiveIntensity": 1.4,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {
+        "s_tk1m4o0": {
+          "scale": [
+            0.2,
+            0.06,
+            0.04
+          ],
+          "anim": {
+            "type": "talk",
+            "amount": 2.5,
+            "speed": 2.6
+          }
+        },
+        "s_2t40732": {
+          "position": [
+            0.06,
+            -0.15,
+            0.66
+          ],
+          "scale": [
+            0.1,
+            0.04,
+            0.04
+          ]
+        },
+        "s_7ftowpb": {
+          "scale": [
+            0.32,
+            0.09,
+            0.04
+          ]
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_7k57mhu",
+      "name": "Antena",
+      "type": "cylinder",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0,
+          0.88,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.05,
+          0.4,
+          0.05
+        ],
+        "color": "#7c5cff",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    },
+    {
+      "id": "o_0a4da5e",
+      "name": "Bombilla",
+      "type": "sphere",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0,
+          1.12,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.17,
+          0.17,
+          0.17
+        ],
+        "color": "#ffd84d",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#ffb800",
+        "emissiveIntensity": 0.6,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "pulse",
+          "amount": 0.1,
+          "speed": 1
+        }
+      },
+      "overrides": {
+        "s_tk1m4o0": {
+          "emissiveIntensity": 1.6
+        },
+        "s_2t40732": {
+          "color": "#6ee7ff",
+          "emissive": "#3fd4ff",
+          "emissiveIntensity": 1.2,
+          "anim": {
+            "type": "pulse",
+            "amount": 0.25,
+            "speed": 2
+          }
+        },
+        "s_7ftowpb": {
+          "color": "#ffe066",
+          "emissiveIntensity": 1.5
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_p4bbmqu",
+      "name": "Brazo izquierdo",
+      "type": "capsule",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          -0.8,
+          -0.15,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          -15
+        ],
+        "scale": [
+          0.55,
+          0.6,
+          0.55
+        ],
+        "color": "#6a4bf0",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {
+        "s_7ftowpb": {
+          "position": [
+            -0.85,
+            0.45,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            35
+          ]
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_4h78g9u",
+      "name": "Brazo derecho",
+      "type": "capsule",
+      "parentId": "o_igwc810",
+      "base": {
+        "position": [
+          0.8,
+          -0.15,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          15
+        ],
+        "scale": [
+          0.55,
+          0.6,
+          0.55
+        ],
+        "color": "#6a4bf0",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 1,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {
+        "s_2t40732": {
+          "position": [
+            0.55,
+            -0.2,
+            0.55
+          ],
+          "rotation": [
+            -40,
+            0,
+            60
+          ]
+        },
+        "s_7ftowpb": {
+          "position": [
+            0.85,
+            0.45,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            -35
+          ]
+        }
+      },
+      "events": []
+    },
+    {
+      "id": "o_tv7aux8",
+      "name": "Luz rosa",
+      "type": "pointLight",
+      "parentId": null,
+      "base": {
+        "position": [
+          -2.2,
+          2.6,
+          2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "color": "#ff9ad9",
+        "opacity": 1,
+        "roughness": 0.35,
+        "metalness": 0,
+        "emissive": "#000000",
+        "emissiveIntensity": 0,
+        "intensity": 14,
+        "visible": true,
+        "anim": {
+          "type": "none",
+          "amount": 0.1,
+          "speed": 0.5
+        }
+      },
+      "overrides": {},
+      "events": []
+    }
+  ],
+  "comments": [],
+  "colorProfile": "sRGB",
+  "snap": 0
+}

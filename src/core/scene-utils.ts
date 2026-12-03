@@ -1,0 +1,128 @@
+import {
+  BASE_STATE,
+  LIGHT_TYPES,
+  type LightType,
+  type ObjectType,
+  type Props,
+  type Scene,
+  type SceneObject,
+} from "./types";
+
+export const uid = (prefix = "o") => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+
+export const isLight = (t: ObjectType): t is LightType => (LIGHT_TYPES as readonly string[]).includes(t);
+
+export const TYPE_LABELS: Record<ObjectType, string> = {
+  box: "Cubo",
+  sphere: "Esfera",
+  cylinder: "Cilindro",
+  cone: "Cono",
+  torus: "Dona",
+  capsule: "Cápsula",
+  plane: "Plano",
+  icosahedron: "Gema",
+  text: "Texto",
+  image: "Imagen",
+  pointLight: "Luz puntual",
+  directionalLight: "Luz direccional",
+  group: "Grupo",
+};
+
+export function defaultProps(type: ObjectType): Props {
+  const light = isLight(type);
+  return {
+    position: type === "directionalLight" ? [3, 5, 4] : type === "pointLight" ? [0, 2, 2] : [0, 0.5, 0],
+    rotation: type === "plane" ? [-90, 0, 0] : [0, 0, 0],
+    scale: type === "plane" ? [6, 6, 1] : type === "image" ? [1.6, 1, 1] : [1, 1, 1],
+    color: light || type === "image" ? "#ffffff" : type === "text" ? "#1b1530" : "#7c5cff",
+    opacity: 1,
+    roughness: 0.35,
+    metalness: 0,
+    emissive: "#000000",
+    emissiveIntensity: 0,
+    intensity: type === "directionalLight" ? 2 : type === "pointLight" ? 15 : 1,
+    visible: true,
+    anim: { type: "none", amount: 0.1, speed: 0.5 },
+  };
+}
+
+export function createObject(type: ObjectType, name?: string, props?: Partial<Props>): SceneObject {
+  const extra: Partial<SceneObject> = type === "text" ? { text: "Hola" } : {};
+  return {
+    ...extra,
+    id: uid(),
+    name: name ?? TYPE_LABELS[type],
+    type,
+    parentId: null,
+    base: { ...defaultProps(type), ...props },
+    overrides: {},
+    events: [],
+  };
+}
+
+/** Propiedades efectivas de un objeto en un estado (Base + cambios del estado). */
+export function resolveProps(obj: SceneObject, stateId: string): Props {
+  if (stateId === BASE_STATE) return obj.base;
+  const o = obj.overrides[stateId];
+  return o ? { ...obj.base, ...o } : obj.base;
+}
+
+export function emptyScene(): Scene {
+  const sun = createObject("directionalLight", "Sol");
+  const floor = createObject("plane", "Suelo", { color: "#e9e6f5", position: [0, 0, 0] });
+  return {
+    format: "foundly-scene",
+    version: 1,
+    name: "Escena nueva",
+    background: "#f4f2fb",
+    ambient: 0.8,
+    environment: true,
+    shadows: true,
+    camera: { position: [4, 3, 6], target: [0, 0.5, 0], fov: 40 },
+    states: [],
+    startStateId: BASE_STATE,
+    objects: [sun, floor],
+    comments: [],
+    colorProfile: "sRGB",
+    snap: 0,
+  };
+}
+
+/** Comprueba lo mínimo de un .json importado y rellena campos que falten. */
+export function normalizeScene(raw: unknown): Scene {
+  const s = raw as Partial<Scene>;
+  if (!s || typeof s !== "object" || !Array.isArray(s.objects)) {
+    throw new Error("El archivo no es una escena de Foundly Studio válida.");
+  }
+  const base = emptyScene();
+  return {
+    ...base,
+    ...s,
+    format: "foundly-scene",
+    version: 1,
+    states: s.states ?? [],
+    comments: s.comments ?? [],
+    objects: s.objects.map((o) => ({
+      ...o,
+      parentId: o.parentId ?? null,
+      base: { ...defaultProps(o.type), ...o.base },
+      overrides: o.overrides ?? {},
+      events: o.events ?? [],
+    })),
+  };
+}
+
+/** Ids de un objeto y todos sus descendientes. */
+export function descendants(scene: Scene, id: string): string[] {
+  const out = [id];
+  for (let i = 0; i < out.length; i++) {
+    for (const o of scene.objects) if (o.parentId === out[i]) out.push(o.id);
+  }
+  return out;
+}
+
+export function findState(scene: Scene, nameOrId: string) {
+  const q = nameOrId.trim().toLowerCase();
+  if (q === BASE_STATE) return { id: BASE_STATE, name: "Base" };
+  return scene.states.find((s) => s.id === nameOrId || s.name.toLowerCase() === q);
+}

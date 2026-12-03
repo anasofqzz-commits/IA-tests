@@ -1,0 +1,361 @@
+import { createObject, descendants, findState, uid } from "../core/scene-utils";
+import {
+  BASE_STATE,
+  EASINGS,
+  EVENT_TRIGGERS,
+  LOOP_ANIMS,
+  OBJECT_TYPES,
+  type Easing,
+  type EventTrigger,
+  type ObjectType,
+  type Props,
+  type Scene,
+  type SceneObject,
+} from "../core/types";
+
+/**
+ * Lenguaje de acciones con el que un agente de IA edita la escena.
+ * Lo usan el chat (Claude, OpenAI, Gemini, Ollama...) y el puente MCP.
+ * Los objetos y estados se pueden nombrar por id o por nombre.
+ */
+
+export const EDIT_SCENE_TOOL = {
+  name: "edit_scene",
+  description:
+    "Aplica una lista de acciones a la escena 3D, en orden. Los objetos y estados se referencian por id o por nombre. " +
+    "Devuelve un resumen con los ids creados y los errores. Usa varias acciones en una sola llamada siempre que puedas.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      actions: {
+        type: "array",
+        description: "Acciones a aplicar en orden.",
+        items: {
+          type: "object",
+          properties: {
+            op: {
+              type: "string",
+              enum: [
+                "add_object",
+                "update_object",
+                "delete_object",
+                "set_parent",
+                "add_state",
+                "update_state",
+                "delete_state",
+                "add_event",
+                "clear_events",
+                "set_scene",
+                "clear_scene",
+              ],
+            },
+            type: { type: "string", enum: [...OBJECT_TYPES], description: "add_object: tipo de objeto." },
+            name: { type: "string", description: "add_object/add_state: nombre. update_object: nuevo nombre." },
+            target: { type: "string", description: "Objeto (id o nombre) sobre el que actuar." },
+            parent: {
+              type: ["string", "null"],
+              description: "add_object/set_parent: grupo padre (id o nombre), null para la raíz.",
+            },
+            state: {
+              type: "string",
+              description:
+                "update_object: estado en el que se guardan los cambios ('base' por defecto). add_event/update_state/delete_state: estado destino.",
+            },
+            props: {
+              type: "object",
+              description:
+                "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, intensity (luces), visible, anim {type, amount, speed}.",
+            },
+            text: { type: "string", description: "Objetos 'text': contenido del texto." },
+            reset: {
+              type: "boolean",
+              description: "update_object con state != base: borra los cambios de ese estado antes de aplicar props.",
+            },
+            duration: { type: "number", description: "add_state/update_state: segundos de transición." },
+            easing: { type: "string", enum: [...EASINGS] },
+            trigger: { type: "string", enum: [...EVENT_TRIGGERS], description: "add_event: qué lo dispara." },
+            background: { type: "string" },
+            ambient: { type: "number" },
+            environment: { type: "boolean" },
+            shadows: { type: "boolean" },
+            startState: { type: "string" },
+            camera: { type: "object", description: "set_scene: {position, target, fov}." },
+          },
+          required: ["op"],
+        },
+      },
+    },
+    required: ["actions"],
+  },
+};
+
+export const SCENE_GUIDE = `Eres el agente de Foundly Studio, un editor 3D. Modificas la escena con la herramienta edit_scene.
+
+Modelo de la escena:
+- Unidades en metros; el suelo está en y=0. Y es arriba. La cámara mira hacia -Z, así que la "cara" de un personaje mira a +Z.
+- Tipos: ${OBJECT_TYPES.join(", ")}. Tamaño base 1x1x1 (esferas de diámetro 1), se cambia con scale. "group" no se ve: sirve para agrupar piezas y mover/animar todo junto (posiciones de los hijos son relativas al grupo).
+- Cada objeto tiene propiedades "base" y, por cada estado de escena, solo las propiedades que cambian. Al ir a un estado, todo se anima con la duración y easing del estado.
+- Animaciones en bucle (props.anim): ${LOOP_ANIMS.join(", ")}. float (sube y baja, amount en metros), spin (gira en Y), pulse (late, amount fracción), wobble (balanceo, amount en grados), blink (parpadeo: amount = cuánto se cierra, 0.1 = casi del todo; speed = parpadeos/seg), talk (boca hablando, amount ~2-3, speed ~2.5). Se pueden cambiar por estado.
+- Eventos: start, click, mouseEnter, mouseLeave -> ir a un estado ('base' vuelve al inicial). El clic en un hijo dispara los eventos del padre.
+
+Cómo trabajar:
+- Construye con formas simples bien proporcionadas; agrupa los personajes en un "group".
+- Usa colores armoniosos, roughness 0.2-0.5, emissive para cosas que brillan.
+- Agrupa todo lo posible en una sola llamada a edit_scene y luego responde en 1-3 frases en el idioma del usuario, sin JSON.`;
+
+// ---------- Aplicación ----------
+
+export interface SceneAction {
+  op: string;
+  [k: string]: unknown;
+}
+
+export interface ApplyResult {
+  scene: Scene;
+  log: string[];
+  errors: string[];
+}
+
+const PROP_KEYS: (keyof Props)[] = [
+  "position",
+  "rotation",
+  "scale",
+  "color",
+  "opacity",
+  "roughness",
+  "metalness",
+  "emissive",
+  "emissiveIntensity",
+  "intensity",
+  "visible",
+  "anim",
+];
+
+function isVec3(v: unknown): v is [number, number, number] {
+  return Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && isFinite(n));
+}
+
+/** Se queda con las propiedades válidas; el resto se ignora con aviso. */
+function cleanProps(raw: unknown, base: Props, warn: (m: string) => void): Partial<Props> {
+  const out: Partial<Props> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!PROP_KEYS.includes(k as keyof Props)) {
+      warn(`propiedad desconocida "${k}"`);
+      continue;
+    }
+    const key = k as keyof Props;
+    if (key === "position" || key === "rotation" || key === "scale") {
+      if (typeof v === "number" && key === "scale") out.scale = [v, v, v];
+      else if (isVec3(v)) out[key] = v;
+      else warn(`${k} debe ser [x,y,z]`);
+    } else if (key === "color" || key === "emissive") {
+      if (typeof v === "string") out[key] = v;
+    } else if (key === "visible") {
+      out.visible = !!v;
+    } else if (key === "anim") {
+      const a = v as Partial<Props["anim"]> | null;
+      if (!a || (a.type && !LOOP_ANIMS.includes(a.type))) {
+        out.anim = { ...base.anim, type: "none" };
+      } else {
+        out.anim = { ...base.anim, ...a } as Props["anim"];
+      }
+    } else if (typeof v === "number" && isFinite(v)) {
+      out[key] = v as never;
+    }
+  }
+  return out;
+}
+
+export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult {
+  const scene: Scene = structuredClone(input);
+  const log: string[] = [];
+  const errors: string[] = [];
+
+  const findObj = (ref: unknown): SceneObject | undefined => {
+    if (typeof ref !== "string") return undefined;
+    const q = ref.trim().toLowerCase();
+    return (
+      scene.objects.find((o) => o.id === ref) ??
+      [...scene.objects].reverse().find((o) => o.name.toLowerCase() === q)
+    );
+  };
+
+  actions.forEach((a, i) => {
+    const err = (m: string) => errors.push(`#${i + 1} ${a.op}: ${m}`);
+    try {
+      switch (a.op) {
+        case "add_object": {
+          const type = a.type as ObjectType;
+          if (!OBJECT_TYPES.includes(type)) return err(`tipo "${String(a.type)}" no válido`);
+          const o = createObject(type, typeof a.name === "string" ? a.name : undefined);
+          o.base = { ...o.base, ...cleanProps(a.props, o.base, err) };
+          if (typeof a.text === "string") o.text = a.text;
+          if (a.parent) {
+            const p = findObj(a.parent);
+            if (p) o.parentId = p.id;
+            else err(`padre "${String(a.parent)}" no encontrado`);
+          }
+          scene.objects.push(o);
+          log.push(`creado ${o.name} (${o.id})`);
+          break;
+        }
+        case "update_object": {
+          const o = findObj(a.target);
+          if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
+          const st = typeof a.state === "string" ? findState(scene, a.state) : undefined;
+          if (typeof a.state === "string" && !st) return err(`estado "${a.state}" no existe`);
+          const props = cleanProps(a.props, o.base, err);
+          if (!st || st.id === BASE_STATE) o.base = { ...o.base, ...props };
+          else o.overrides[st.id] = { ...(a.reset ? {} : o.overrides[st.id]), ...props };
+          if (typeof a.name === "string" && a.name) o.name = a.name;
+          if (typeof a.text === "string") o.text = a.text;
+          log.push(`editado ${o.name}${st && st.id !== BASE_STATE ? ` en "${st.name}"` : ""}`);
+          break;
+        }
+        case "delete_object": {
+          const o = findObj(a.target);
+          if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
+          const ids = new Set(descendants(scene, o.id));
+          scene.objects = scene.objects.filter((x) => !ids.has(x.id));
+          log.push(`borrado ${o.name}`);
+          break;
+        }
+        case "set_parent": {
+          const o = findObj(a.target);
+          if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
+          if (a.parent == null) o.parentId = null;
+          else {
+            const p = findObj(a.parent);
+            if (!p) return err(`padre "${String(a.parent)}" no encontrado`);
+            if (descendants(scene, o.id).includes(p.id)) return err("no se puede meter un objeto dentro de sí mismo");
+            o.parentId = p.id;
+          }
+          log.push(`movido ${o.name}`);
+          break;
+        }
+        case "add_state": {
+          const name = typeof a.name === "string" ? a.name.trim() : "";
+          if (!name) return err("falta name");
+          if (findState(scene, name)) return err(`ya existe el estado "${name}"`);
+          scene.states.push({
+            id: uid("s"),
+            name,
+            duration: typeof a.duration === "number" ? a.duration : 0.5,
+            easing: EASINGS.includes(a.easing as Easing) ? (a.easing as Easing) : "easeInOut",
+          });
+          log.push(`estado "${name}" creado`);
+          break;
+        }
+        case "update_state": {
+          const st = scene.states.find((s) => s.id === a.state || s.name.toLowerCase() === String(a.state).toLowerCase());
+          if (!st) return err(`estado "${String(a.state)}" no existe`);
+          if (typeof a.name === "string" && a.name) st.name = a.name;
+          if (typeof a.duration === "number") st.duration = a.duration;
+          if (EASINGS.includes(a.easing as Easing)) st.easing = a.easing as Easing;
+          log.push(`estado "${st.name}" editado`);
+          break;
+        }
+        case "delete_state": {
+          const st = scene.states.find((s) => s.id === a.state || s.name.toLowerCase() === String(a.state).toLowerCase());
+          if (!st) return err(`estado "${String(a.state)}" no existe`);
+          scene.states = scene.states.filter((s) => s !== st);
+          for (const o of scene.objects) {
+            delete o.overrides[st.id];
+            o.events = o.events.filter((e) => e.stateId !== st.id);
+          }
+          if (scene.startStateId === st.id) scene.startStateId = BASE_STATE;
+          log.push(`estado "${st.name}" borrado`);
+          break;
+        }
+        case "add_event": {
+          const o = findObj(a.target);
+          if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
+          const st = findState(scene, String(a.state ?? ""));
+          if (!st) return err(`estado "${String(a.state)}" no existe`);
+          const trigger = a.trigger as EventTrigger;
+          if (!EVENT_TRIGGERS.includes(trigger)) return err(`trigger "${String(a.trigger)}" no válido`);
+          o.events.push({ id: uid("e"), trigger, stateId: st.id });
+          log.push(`evento ${trigger} en ${o.name} -> ${st.name}`);
+          break;
+        }
+        case "clear_events": {
+          const o = findObj(a.target);
+          if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
+          o.events = [];
+          log.push(`eventos de ${o.name} borrados`);
+          break;
+        }
+        case "set_scene": {
+          if (typeof a.background === "string") scene.background = a.background;
+          if (typeof a.ambient === "number") scene.ambient = a.ambient;
+          if (typeof a.environment === "boolean") scene.environment = a.environment;
+          if (typeof a.shadows === "boolean") scene.shadows = a.shadows;
+          if (typeof a.startState === "string") {
+            const st = findState(scene, a.startState);
+            if (st) scene.startStateId = st.id;
+            else err(`estado "${a.startState}" no existe`);
+          }
+          const cam = a.camera as Partial<Scene["camera"]> | undefined;
+          if (cam && typeof cam === "object") {
+            if (isVec3(cam.position)) scene.camera.position = cam.position;
+            if (isVec3(cam.target)) scene.camera.target = cam.target;
+            if (typeof cam.fov === "number") scene.camera.fov = cam.fov;
+          }
+          log.push("escena editada");
+          break;
+        }
+        case "clear_scene": {
+          scene.objects = [];
+          scene.states = [];
+          scene.startStateId = BASE_STATE;
+          log.push("escena vaciada");
+          break;
+        }
+        default:
+          err("operación desconocida");
+      }
+    } catch (e) {
+      err(e instanceof Error ? e.message : String(e));
+    }
+  });
+
+  return { scene, log, errors };
+}
+
+/** Resumen compacto de la escena para dárselo al modelo (sin defaults repetidos). */
+export function describeScene(scene: Scene): string {
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const objects = scene.objects.map((o) => {
+    const b = o.base;
+    return {
+      id: o.id,
+      name: o.name,
+      type: o.type,
+      parent: o.parentId,
+      ...(o.text ? { text: o.text } : {}),
+      base: {
+        position: b.position.map(r),
+        rotation: b.rotation.map(r),
+        scale: b.scale.map(r),
+        color: b.color,
+        ...(b.opacity !== 1 ? { opacity: b.opacity } : {}),
+        roughness: r(b.roughness),
+        ...(b.metalness ? { metalness: r(b.metalness) } : {}),
+        ...(b.emissiveIntensity ? { emissive: b.emissive, emissiveIntensity: b.emissiveIntensity } : {}),
+        ...(o.type.endsWith("Light") ? { intensity: b.intensity } : {}),
+        ...(!b.visible ? { visible: false } : {}),
+        ...(b.anim.type !== "none" ? { anim: b.anim } : {}),
+      },
+      ...(Object.keys(o.overrides).length ? { overrides: o.overrides } : {}),
+      ...(o.events.length ? { events: o.events.map((e) => ({ trigger: e.trigger, state: e.stateId })) } : {}),
+    };
+  });
+  return JSON.stringify({
+    background: scene.background,
+    states: scene.states,
+    startState: scene.startStateId,
+    camera: scene.camera,
+    objects,
+  });
+}

@@ -1,0 +1,95 @@
+# Foundly Studio
+
+Editor 3D de animaciones propio y gratis, hecho para crear el agente animado de Foundly
+(y lo que queráis) **sin gastar tokens en animaciones**: diseñáis en el editor, exportáis un
+`.json` y en la web solo hace falta `agente.play("hablando")`.
+
+## Arrancar
+
+```bash
+npm install
+npm run dev
+```
+
+Abre http://localhost:5173. La escena se guarda sola en tu navegador.
+
+## Qué tiene
+
+| Zona | Opciones |
+| --- | --- |
+| **Izquierda** | Menú (nuevo, abrir/descargar `.json`, ejemplo), pestañas **Agente** y **Capas**, `+` añadir, historial (deshacer/rehacer) |
+| **Agente** | Chat de IA que edita la escena. Funciona con Claude, OpenAI, Gemini, OpenRouter, Groq, Ollama o cualquier API compatible con OpenAI. Tarjeta **Conectar con MCP** |
+| **Capas** | Árbol de objetos, arrastrar para agrupar, doble clic para renombrar, ojo para ocultar |
+| **Barra de herramientas** | Seleccionar · Encuadre (guarda la cámara) · Formas · Objetos 3D · Texto · Biblioteca · Imagen · Comentarios · ▶ Reproducir |
+| **Derecha** | Zoom, Compartir, Exportar · **Estados** · Página (fondo, perfil de color, ajustar a cuadrícula) · luz/entorno · inspector del objeto: transformación, material, animación en bucle y eventos |
+
+### Estados (lo importante para el agente)
+
+Cada escena tiene **estados** (`hablando`, `pensando`, `feliz`…). Elige un estado arriba a la derecha
+y lo que cambies se guarda **solo en ese estado** (las etiquetas en morado son las cambiadas).
+Al ir a un estado, todo se anima con la duración y la curva del estado (lineal, suave, muelle, rebote…).
+
+**Animaciones en bucle** por objeto (y distintas por estado): flotar, girar, latir, balancear,
+parpadear y hablar (boca).
+
+**Eventos**: al empezar, al hacer clic, al pasar o quitar el ratón → ir a un estado.
+
+### Atajos
+
+`V` seleccionar · `W`/`E`/`R` mover/rotar/escalar · `T` texto · `C` comentarios · `P` reproducir ·
+`Supr` borrar · `Ctrl+D` duplicar · `Ctrl+Z` / `Ctrl+Shift+Z` deshacer/rehacer · `Esc` salir.
+
+## Usarlo en Foundly (o en cualquier web)
+
+```bash
+npm run build:player
+```
+
+Copia `dist-player/foundly-player.js` y tu `.foundly.json` a la web:
+
+```html
+<div id="agente" style="width:400px;height:400px"></div>
+<script type="module">
+  import { createPlayer } from "./foundly-player.js";
+  const agente = await createPlayer(document.getElementById("agente"), "./agente.foundly.json", { transparent: true });
+  agente.play("hablando");      // cuando la IA responde
+  agente.play("pensando");      // mientras espera
+  agente.play("base");          // volver al inicio
+  agente.on((e) => console.log(e.trigger, e.objectName)); // clics, hover...
+</script>
+```
+
+Ejemplo funcionando: con `npm run dev`, abre http://localhost:5173/examples/player.html
+
+## Conectar agentes de IA
+
+**Desde el chat del editor**: pulsa *Conecta tu agente de IA*, elige proveedor, pega la clave
+y el modelo. La clave se queda en tu navegador y va directa al proveedor. Con Claude se usa
+`claude-opus-5-5` por defecto (con reintento automático en otro modelo si rechaza una petición).
+Ollama es local y gratis (arráncalo con `OLLAMA_ORIGINS=*`).
+
+**Por MCP** (Claude Code, Claude Desktop, Cursor…):
+
+```bash
+claude mcp add foundly-studio -- node /ruta/completa/a/IA-tests/mcp/server.mjs
+```
+
+Luego en el editor: *Conectar con MCP → Conectar*. El agente tiene las herramientas
+`get_scene`, `edit_scene`, `play_state` y `export_scene`.
+
+## Estructura
+
+```
+src/core/      motor 3D (three.js) compartido por editor y reproductor + formato de escena
+src/editor/    interfaz del editor (paneles, viewport, estado)
+src/ai/        acciones de la IA, proveedores, chat y puente MCP
+src/player/    reproductor ligero para webs
+mcp/server.mjs servidor MCP
+examples/      agente de ejemplo + página de prueba del reproductor
+```
+
+## Trabajar en equipo
+
+Cada uno en su rama, y las escenas como archivos `.foundly.json` dentro del repo
+(por ejemplo en `examples/` o una carpeta `escenas/`). Para pasarle una escena a tu compañero,
+súbela o mándasela, y que la abra con *Menú → Abrir .json*.

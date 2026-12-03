@@ -7,11 +7,11 @@ import { EDIT_SCENE_TOOL, SCENE_GUIDE, type SceneAction } from "./actions";
  * La clave se guarda solo en este navegador (localStorage) y se manda directo al proveedor.
  */
 
-export type ProviderId = "anthropic" | "openai" | "gemini" | "openrouter" | "groq" | "ollama" | "custom";
+export type ProviderId = "claude-ai" | "anthropic" | "openai" | "gemini" | "openrouter" | "groq" | "ollama" | "custom";
 
 export interface ProviderInfo {
   label: string;
-  kind: "anthropic" | "openai-compatible";
+  kind: "claude-viewer" | "anthropic" | "openai-compatible";
   baseUrl: string;
   defaultModel: string;
   modelHint: string;
@@ -20,6 +20,15 @@ export interface ProviderInfo {
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
+  "claude-ai": {
+    label: "Claude (tu cuenta de claude.ai)",
+    kind: "claude-viewer",
+    baseUrl: "",
+    defaultModel: "",
+    modelHint: "",
+    needsKey: false,
+    keyHelp: "Usa tu propia cuenta de Claude, sin clave. Solo funciona con el editor abierto dentro de claude.ai; la primera vez te pedirá permiso.",
+  },
   anthropic: {
     label: "Claude (Anthropic)",
     kind: "anthropic",
@@ -272,6 +281,116 @@ class OpenAICompatibleSession implements AgentSession {
   }
 }
 
+// ---------- Claude de la propia cuenta (editor abierto dentro de claude.ai) ----------
+
+interface ViewerSampleError {
+  code: string;
+  message: string;
+  text?: string;
+}
+type ViewerSample = {
+  (input: unknown, opts?: Record<string, unknown>): Promise<{ text: string; truncated: boolean }>;
+  json: (input: unknown, opts?: Record<string, unknown>) => Promise<unknown>;
+  limits: () => Promise<{ tools?: unknown }>;
+};
+
+/** ¿Está la página dentro de un visor de Claude (claude.ai, app de escritorio...)? */
+export const inClaudeViewer = () =>
+  typeof (window as unknown as { claude?: { use?: unknown } }).claude?.use === "function";
+
+async function getViewerSample(): Promise<ViewerSample | null> {
+  if (!inClaudeViewer()) return null;
+  try {
+    const c = (window as unknown as { claude: { use: (n: string) => Promise<unknown> } }).claude;
+    return (await c.use("sample")) as ViewerSample | null;
+  } catch {
+    return null;
+  }
+}
+
+function viewerErrorText(e: ViewerSampleError): string {
+  switch (e.code) {
+    case "not_granted":
+      return "No has dado permiso a esta página para usar Claude. Recarga y acéptalo, o usa otro proveedor con tu clave.";
+    case "sampling_disabled":
+    case "capability_disabled":
+    case "not_declared":
+      return "Claude no está disponible en esta vista para tu cuenta.";
+    case "rate_limited":
+      return "Has llegado al límite de uso de Claude por ahora. Espera un poco y vuelve a intentarlo.";
+    case "session_expired":
+      return "Tu sesión de claude.ai ha caducado. Vuelve a iniciar sesión.";
+    case "refused":
+      return "Claude ha rechazado esta petición. Prueba a reformularla.";
+    case "prompt_too_large":
+      return "La escena es demasiado grande para enviarla entera. Prueba con una escena más pequeña.";
+    default:
+      return e.message || "Error al hablar con Claude. Vuelve a intentarlo.";
+  }
+}
+
+const JSON_FALLBACK = `
+
+Responde SOLO con un objeto JSON: {"actions": [ ...acciones de edit_scene... ], "reply": "respuesta corta para el usuario"}.
+Ejemplo: {"actions":[{"op":"add_object","type":"sphere","name":"Bola","props":{"position":[0,1,0]}}],"reply":"He añadido una bola."}`;
+
+class ClaudeViewerSession implements AgentSession {
+  private turns: { role: "user" | "assistant"; content: string }[] = [];
+
+  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    const sample = await getViewerSample();
+    if (!sample) {
+      throw new Error("Esta opción solo funciona con el editor abierto dentro de claude.ai. En local, elige Claude con tu clave API u otro proveedor.");
+    }
+    const limits = await sample.limits().catch(() => null);
+    // Las instrucciones van en un primer turno de usuario (aquí no hay "system").
+    const history = [{ role: "user" as const, content: SCENE_GUIDE }, ...this.turns];
+    const current = userTurn(userText, sceneJson);
+    let reply: string;
+    try {
+      if (limits?.tools) {
+        const r = await sample([...history, { role: "user", content: current }], {
+          signal,
+          onText: ({ delta }: { delta: string }) => cb.onText(delta),
+          tools: [
+            {
+              name: EDIT_SCENE_TOOL.name,
+              description: EDIT_SCENE_TOOL.description,
+              inputSchema: EDIT_SCENE_TOOL.input_schema,
+              execute: (input: unknown) => {
+                const actions = parseActions(input);
+                if (!actions) throw new Error("'actions' debe ser un array de objetos con 'op'.");
+                return cb.onActions(actions);
+              },
+            },
+          ],
+        });
+        reply = r.text;
+        if (r.truncated) cb.onText("\n(La respuesta se cortó por longitud.)");
+      } else {
+        // Vista sin herramientas: pedimos las acciones como JSON.
+        const r = (await sample.json([...history, { role: "user", content: current + JSON_FALLBACK }], {
+          signal,
+          cache: false,
+        })) as { actions?: unknown; reply?: unknown };
+        const actions = parseActions(r);
+        if (actions?.length) cb.onActions(actions);
+        reply = typeof r?.reply === "string" && r.reply ? r.reply : "Hecho.";
+        cb.onText(reply);
+      }
+    } catch (e) {
+      const err = e as ViewerSampleError;
+      if (err?.code === "cancelled") throw new Error("cancelado");
+      throw new Error(err?.code ? viewerErrorText(err) : String(e));
+    }
+    // Guardamos solo el texto (sin la escena) para que la conversación no crezca de más.
+    this.turns.push({ role: "user", content: userText }, { role: "assistant", content: reply || "Hecho." });
+    if (this.turns.length > 20) this.turns = this.turns.slice(-20);
+  }
+}
+
 export function createSession(cfg: AgentConfig): AgentSession {
-  return PROVIDERS[cfg.provider].kind === "anthropic" ? new AnthropicSession(cfg) : new OpenAICompatibleSession(cfg);
+  const kind = PROVIDERS[cfg.provider].kind;
+  if (kind === "claude-viewer") return new ClaudeViewerSession();
+  return kind === "anthropic" ? new AnthropicSession(cfg) : new OpenAICompatibleSession(cfg);
 }

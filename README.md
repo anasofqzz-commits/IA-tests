@@ -65,7 +65,10 @@ Ejemplo funcionando: con `npm run dev`, abre http://localhost:5173/examples/play
 
 ## Conectar agentes de IA
 
-**Desde el chat del editor**: pulsa *Conecta tu agente de IA*, elige proveedor, pega la clave
+**Dentro de claude.ai** (abriendo el editor como artifact): el chat usa tu propia cuenta de
+Claude, sin clave. La primera vez pide permiso. "Descargar .json" también funciona ahí.
+
+**Desde el chat del editor en local**: pulsa *Conecta tu agente de IA*, elige proveedor, pega la clave
 y el modelo. La clave se queda en tu navegador y va directa al proveedor. Con Claude se usa
 `claude-opus-5-5` por defecto (con reintento automático en otro modelo si rechaza una petición).
 Ollama es local y gratis (arráncalo con `OLLAMA_ORIGINS=*`).

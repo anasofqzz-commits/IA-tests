@@ -61,12 +61,30 @@ function reparentKeepingPlace(id: string, parentId: string | null) {
   );
 }
 
-export function downloadScene() {
+export async function downloadScene() {
   const s = useEditor.getState().scene;
-  const blob = new Blob([JSON.stringify(s, null, 2)], { type: "application/json" });
+  const json = JSON.stringify(s, null, 2);
+  const filename = `${s.name.replace(/[^\w-]+/g, "-").toLowerCase() || "escena"}.foundly.json`;
+  // Dentro de claude.ai las descargas pasan por el visor (pide confirmación).
+  const host = (window as unknown as { claude?: { use: (n: string) => Promise<unknown> } }).claude;
+  if (typeof host?.use === "function") {
+    const dl = (await host.use("downloads").catch(() => null)) as {
+      save: (r: { filename: string; data: string }) => Promise<unknown>;
+    } | null;
+    if (dl) {
+      try {
+        await dl.save({ filename, data: json });
+      } catch (e) {
+        const code = (e as { code?: string })?.code;
+        if (code !== "declined") useEditor.setState({ saveError: "No se pudo descargar aquí. Usa Compartir → Copiar escena." });
+      }
+      return;
+    }
+  }
+  const blob = new Blob([json], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${s.name.replace(/[^\w-]+/g, "-").toLowerCase() || "escena"}.foundly.json`;
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(a.href);
 }

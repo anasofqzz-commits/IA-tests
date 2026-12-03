@@ -3,7 +3,7 @@ import { useEditor } from "../editor/store";
 import { I } from "../editor/icons";
 import { applyActions, describeScene } from "./actions";
 import { useBridge } from "./mcpBridge";
-import { createSession, PROVIDERS, type AgentConfig, type ProviderId } from "./providers";
+import { createSession, inClaudeViewer, PROVIDERS, type AgentConfig, type ProviderId } from "./providers";
 
 const CFG_KEY = "foundly-studio:agent";
 
@@ -38,6 +38,8 @@ function loadCfg(): AgentConfig {
   } catch {
     /* sin config */
   }
+  // Dentro de claude.ai se usa la cuenta del propio usuario: sin clave y funciona al momento.
+  if (inClaudeViewer()) return { provider: "claude-ai", apiKey: "", model: "", baseUrl: "" };
   return { provider: "anthropic", apiKey: "", model: PROVIDERS.anthropic.defaultModel, baseUrl: "" };
 }
 
@@ -52,7 +54,10 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
   const mcpStatus = useBridge((s) => s.status);
 
   const info = PROVIDERS[cfg.provider];
-  const ready = (!info.needsKey || !!cfg.apiKey) && (info.kind === "anthropic" || !!cfg.model);
+  const ready =
+    info.kind === "claude-viewer"
+      ? inClaudeViewer()
+      : (!info.needsKey || !!cfg.apiKey) && (info.kind === "anthropic" || !!cfg.model);
   // Una conversación por configuración: si cambias de proveedor, empieza de cero.
   const session = useMemo(() => createSession(cfg), [cfg]);
 
@@ -142,7 +147,13 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
         <button className="card" onClick={() => setShowSettings((v) => !v)}>
           <div>
             <b>{ready ? info.label : "Conecta tu agente de IA"}</b>
-            <span>{ready ? cfg.model || info.defaultModel : "Claude, OpenAI, Gemini, Ollama…"}</span>
+            <span>
+              {ready
+                ? info.kind === "claude-viewer"
+                  ? "Sin clave, con tu cuenta"
+                  : cfg.model || info.defaultModel
+                : "Claude, OpenAI, Gemini, Ollama…"}
+            </span>
           </div>
           <span className={`pill ${ready ? "ok" : ""}`}>{ready ? "Listo" : "Gratis"}</span>
         </button>
@@ -221,10 +232,12 @@ function AgentSettings({ cfg, onSave }: { cfg: AgentConfig; onSave: (c: AgentCon
           />
         </label>
       )}
-      <label>
-        Modelo
-        <input value={c.model} placeholder={info.modelHint} onChange={(e) => setC({ ...c, model: e.target.value.trim() })} />
-      </label>
+      {info.kind !== "claude-viewer" && (
+        <label>
+          Modelo
+          <input value={c.model} placeholder={info.modelHint} onChange={(e) => setC({ ...c, model: e.target.value.trim() })} />
+        </label>
+      )}
       {info.kind === "openai-compatible" && (
         <label>
           URL del servidor
@@ -236,7 +249,8 @@ function AgentSettings({ cfg, onSave }: { cfg: AgentConfig; onSave: (c: AgentCon
         </label>
       )}
       <p className="hint">
-        {info.keyHelp} La clave se guarda solo en este navegador y va directa al proveedor.
+        {info.keyHelp}
+        {info.needsKey && " La clave se guarda solo en este navegador y va directa al proveedor."}
       </p>
       <button className="btn primary" onClick={() => onSave(c)}>
         Guardar

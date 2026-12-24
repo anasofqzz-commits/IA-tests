@@ -41,6 +41,14 @@ parpadear y hablar (boca).
 `V` seleccionar · `W`/`E`/`R` mover/rotar/escalar · `T` texto · `C` comentarios · `P` reproducir ·
 `Supr` borrar · `Ctrl+D` duplicar · `Ctrl+Z` / `Ctrl+Shift+Z` deshacer/rehacer · `Esc` salir.
 
+### Materiales de cristal
+
+En *Material* de cualquier forma: **Cristal** (deja pasar la luz; con *Rugosidad* alta es
+esmerilado y lo de dentro se ve difuminado), **Grosor**, **Nacarado** (reflejos de pompa o perla)
+y **Barniz**. Ejemplo listo en *Biblioteca → Agente burbuja de cristal*: una bola lechosa con una
+nube de colores difuminada dentro que gira despacio. La IA conoce la receta, así que puedes
+pedirle cosas así o mandarle una imagen para copiar.
+
 ### Móvil, iPad y PC
 
 En pantallas estrechas (móvil, iPad en vertical) el 3D ocupa toda la pantalla. Arriba hay una

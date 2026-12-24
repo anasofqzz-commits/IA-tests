@@ -43,6 +43,14 @@ export interface Props {
   metalness: number;
   emissive: string;
   emissiveIntensity: number;
+  /** Cristal: 0 = opaco, 1 = deja pasar la luz. Con rugosidad, lo de dentro se ve borroso (esmerilado). */
+  transmission: number;
+  /** Grosor del cristal (más grosor = más deforma lo de dentro). */
+  thickness: number;
+  /** Reflejo nacarado de colores, como una pompa o una perla (0-1). */
+  iridescence: number;
+  /** Barniz brillante por encima (0-1). */
+  clearcoat: number;
   /** Solo luces. */
   intensity: number;
   visible: boolean;

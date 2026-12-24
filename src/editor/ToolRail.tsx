@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { sampleAgentScene } from "../core/sample";
+import { bubbleAgentScene, sampleAgentScene } from "../core/sample";
 import { readAttachment } from "../ai/attachments";
 import { emptyScene, TYPE_LABELS } from "../core/scene-utils";
 import type { ObjectType, Props } from "../core/types";
@@ -170,6 +170,15 @@ export function ToolRail() {
               }}
             >
               Agente animado (ejemplo)
+            </button>
+            <button
+              className="menu-item"
+              onClick={() => {
+                useEditor.getState().newScene(bubbleAgentScene());
+                close();
+              }}
+            >
+              Agente burbuja de cristal (ejemplo)
             </button>
             <button
               className="menu-item"

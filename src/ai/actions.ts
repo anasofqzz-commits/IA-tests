@@ -65,7 +65,7 @@ export const EDIT_SCENE_TOOL = {
             props: {
               type: "object",
               description:
-                "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, intensity (luces), visible, anim {type, amount, speed}.",
+                "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, transmission 0-1 (cristal), thickness, iridescence 0-1 (nacarado), clearcoat 0-1 (barniz), intensity (luces), visible, anim {type, amount, speed}.",
             },
             text: { type: "string", description: "Objetos 'text': contenido del texto." },
             image: {
@@ -113,7 +113,18 @@ Modelo de la escena:
 - Eventos: start, click, mouseEnter, mouseLeave -> ir a un estado ('base' vuelve al inicial). El clic en un hijo dispara los eventos del padre.
 - Imágenes y archivos del usuario: llegan como "[Adjunto N: ...]". Si pide animar algo que sale en una imagen ("anima esa pelotita"), mete la imagen con add_object type "image", image "N" y, si es solo una parte, crop con la caja de esa parte; usa remove_background si el fondo es liso y mask "circle" si es redonda. La escala se ajusta sola a la proporción del recorte (puedes dar scale). Luego anímala (anim, estados, eventos). Si prefiere una versión 3D, constrúyela con formas imitando colores y forma.
 
+Materiales especiales (formas, no texto/imagen):
+- Cristal: transmission 1. Con roughness 0 es cristal limpio; con roughness alta es ESMERILADO y lo que haya dentro se ve borroso y difuminado. thickness deforma lo de dentro (más grosor = efecto lupa).
+- Nacarado / pompa / perla: iridescence 0.6-1. Barniz brillante de juguete: clearcoat 1.
+- RECETA "bola lechosa con nube de colores difuminada dentro" (degradados suaves que se mezclan), probada:
+  · Esfera exterior (ej. scale [2,2,2] en position [0,0,0] del grupo): color #ffffff, transmission 0.9, roughness 0.9, thickness 0.4, iridescence 0.8, clearcoat 1.
+  · Dentro, detrás del centro (z entre -0.05 y -0.15): 3-6 esferas de colores solapadas y algo aplastadas, que ocupen ~60% del diámetro, cada una con emissive de su mismo color y emissiveIntensity 0.6-0.7. El cristal las difumina y se mezclan solas.
+  · Nunca hagas esto con opacity: con opacity las bolas se ven duras.
+- Lo que deba verse nítido (ojos, boca) va entero POR FUERA del cristal, apoyado en la superficie: para una esfera de radio R, z = raíz(R² - x² - y²) + la mitad de su grosor.
+- OJO: si no das position, un objeto nuevo aparece en [0,0.5,0]. Da siempre position (relativa al grupo padre).
+
 Cómo trabajar:
+- Si el usuario manda una imagen para copiar, fíjate en todo: proporciones, posición de cada detalle, qué es brillante, transparente, difuminado o mate, y los colores exactos. Copia también el fondo (set_scene background).
 - Construye con formas simples bien proporcionadas; agrupa los personajes en un "group".
 - Usa colores armoniosos, roughness 0.2-0.5, emissive para cosas que brillan.
 - Agrupa todo lo posible en una sola llamada a edit_scene y luego responde en 1-3 frases en el idioma del usuario, sin JSON.`;
@@ -141,6 +152,10 @@ const PROP_KEYS: (keyof Props)[] = [
   "metalness",
   "emissive",
   "emissiveIntensity",
+  "transmission",
+  "thickness",
+  "iridescence",
+  "clearcoat",
   "intensity",
   "visible",
   "anim",
@@ -400,6 +415,9 @@ export function describeScene(scene: Scene): string {
         roughness: r(b.roughness),
         ...(b.metalness ? { metalness: r(b.metalness) } : {}),
         ...(b.emissiveIntensity ? { emissive: b.emissive, emissiveIntensity: b.emissiveIntensity } : {}),
+        ...(b.transmission ? { transmission: b.transmission, thickness: b.thickness } : {}),
+        ...(b.iridescence ? { iridescence: b.iridescence } : {}),
+        ...(b.clearcoat ? { clearcoat: b.clearcoat } : {}),
         ...(o.type.endsWith("Light") ? { intensity: b.intensity } : {}),
         ...(!b.visible ? { visible: false } : {}),
         ...(b.anim.type !== "none" ? { anim: b.anim } : {}),

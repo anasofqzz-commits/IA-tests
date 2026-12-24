@@ -110,3 +110,76 @@ export function sampleAgentScene(): Scene {
   scene.objects = objs;
   return scene;
 }
+
+/**
+ * Agente burbuja: bola de cristal lechoso con una nube de colores difuminada dentro.
+ * Ejemplo del material Cristal (esmerilado + nacarado + barniz).
+ */
+export function bubbleAgentScene(): Scene {
+  const scene = emptyScene();
+  scene.name = "Agente burbuja";
+  scene.background = "#f4f3f8";
+  scene.shadows = false;
+  scene.ambient = 0.9;
+  scene.camera = { position: [0, 1.2, 5.2], target: [0, 1.2, 0], fov: 38 };
+  const [sun] = scene.objects;
+  sun.base.position = [2, 5, 5];
+  sun.base.intensity = 1.6;
+  const objs: SceneObject[] = [sun];
+  const add = (type: SceneObject["type"], name: string, parent: SceneObject | null, p: Partial<Props>) => {
+    const o = createObject(type, name, p);
+    o.parentId = parent?.id ?? null;
+    objs.push(o);
+    return o;
+  };
+
+  const agent = add("group", "Burbuja", null, { position: [0, 1.2, 0], anim: { type: "float", amount: 0.06, speed: 0.4 } });
+  // La nube gira despacio dentro del cristal: los colores se mueven y se mezclan.
+  const cloud = add("group", "Nube", agent, { position: [0, 0, -0.08], anim: { type: "spin", amount: 0, speed: 0.04 } });
+  const blob = (name: string, color: string, position: Props["position"], scale: Props["scale"]) =>
+    add("sphere", name, cloud, { position, scale, color, emissive: color, emissiveIntensity: 0.65 });
+  blob("Rosa", "#ff5c93", [-0.11, 0.29, -0.02], [0.73, 0.6, 0.52]);
+  blob("Naranja", "#ff9a4a", [0.11, 0.05, 0.02], [0.69, 0.69, 0.52]);
+  blob("Amarillo", "#f0ff5a", [0, -0.27, -0.02], [0.73, 0.52, 0.52]);
+  blob("Azul", "#7fd8ff", [-0.43, -0.04, -0.06], [0.3, 0.39, 0.35]);
+  blob("Verde", "#9dffb0", [0.4, -0.08, -0.06], [0.3, 0.35, 0.35]);
+  const glass = add("sphere", "Cristal", agent, {
+    position: [0, 0, 0],
+    scale: [2, 2, 2],
+    color: "#ffffff",
+    roughness: 0.9,
+    transmission: 0.9,
+    thickness: 0.4,
+    iridescence: 0.8,
+    clearcoat: 1,
+  });
+  const eye = (name: string, x: number) =>
+    add("sphere", name, agent, {
+      position: [x, -0.08, 0.97],
+      scale: [0.18, 0.18, 0.1],
+      color: "#050505",
+      roughness: 0.08,
+      clearcoat: 1,
+      anim: { type: "blink", amount: 0.1, speed: 0.25 },
+    });
+  const eyeL = eye("Ojo izquierdo", -0.4);
+  const eyeR = eye("Ojo derecho", 0.4);
+
+  const happy = { id: uid("s"), name: "feliz", duration: 0.5, easing: "spring" as const };
+  const thinking = { id: uid("s"), name: "pensando", duration: 0.8, easing: "easeInOut" as const };
+  scene.states = [happy, thinking];
+  // feliz: ojos sonrientes, la nube brilla y gira más rápido, da saltitos
+  for (const e of [eyeL, eyeR]) e.overrides[happy.id] = { scale: [0.2, 0.08, 0.1], position: [e.base.position[0], -0.02, 0.98] };
+  cloud.overrides[happy.id] = { anim: { type: "spin", amount: 0, speed: 0.25 } };
+  agent.overrides[happy.id] = { anim: { type: "float", amount: 0.14, speed: 1.4 } };
+  // pensando: mira hacia arriba y la nube se calma
+  for (const e of [eyeL, eyeR]) e.overrides[thinking.id] = { position: [e.base.position[0] * 0.9, 0.18, 0.93] };
+  agent.overrides[thinking.id] = { rotation: [-8, 0, 6] };
+  glass.overrides[thinking.id] = { roughness: 1 };
+
+  agent.events.push({ id: uid("e"), trigger: "click", stateId: happy.id });
+  agent.events.push({ id: uid("e"), trigger: "mouseLeave", stateId: "base" });
+
+  scene.objects = objs;
+  return scene;
+}

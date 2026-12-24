@@ -480,6 +480,27 @@ function Inspector({ obj }: { obj: SceneObject }) {
                 <Color value={p.emissive} onChange={(emissive, l) => set({ emissive }, l)} />
                 <Num value={p.emissiveIntensity} step={0.05} min={0} onChange={(emissiveIntensity, l) => set({ emissiveIntensity }, l)} />
               </Row>
+              {obj.type !== "text" && obj.type !== "image" && (
+                <>
+                  <Row label="Cristal" overridden={isOv("transmission")} onReset={reset("transmission")}>
+                    <Num value={p.transmission} step={0.01} min={0} max={1} onChange={(transmission, l) => set({ transmission }, l)} />
+                  </Row>
+                  {p.transmission > 0 && (
+                    <Row label="Grosor" overridden={isOv("thickness")} onReset={reset("thickness")}>
+                      <Num value={p.thickness} step={0.05} min={0} onChange={(thickness, l) => set({ thickness }, l)} />
+                    </Row>
+                  )}
+                  <Row label="Nacarado" overridden={isOv("iridescence")} onReset={reset("iridescence")}>
+                    <Num value={p.iridescence} step={0.01} min={0} max={1} onChange={(iridescence, l) => set({ iridescence }, l)} />
+                  </Row>
+                  <Row label="Barniz" overridden={isOv("clearcoat")} onReset={reset("clearcoat")}>
+                    <Num value={p.clearcoat} step={0.01} min={0} max={1} onChange={(clearcoat, l) => set({ clearcoat }, l)} />
+                  </Row>
+                  {p.transmission > 0 && (
+                    <p className="hint">Cristal + rugosidad alta = esmerilado: lo que pongas dentro se verá difuminado.</p>
+                  )}
+                </>
+              )}
             </>
           )}
         </Section>

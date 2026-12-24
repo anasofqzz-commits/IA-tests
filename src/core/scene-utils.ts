@@ -44,6 +44,10 @@ export function defaultProps(type: ObjectType): Props {
     metalness: 0,
     emissive: "#000000",
     emissiveIntensity: 0,
+    transmission: 0,
+    thickness: 0.5,
+    iridescence: 0,
+    clearcoat: 0,
     intensity: type === "directionalLight" ? 2 : type === "pointLight" ? 15 : 1,
     visible: true,
     anim: { type: "none", amount: 0.1, speed: 0.5 },
@@ -107,7 +111,7 @@ export function sanitizeProps(raw: unknown, fallback: Props): Partial<Props> {
   const r = raw as Record<string, unknown>;
   for (const k of ["position", "rotation", "scale"] as const) if (isVec(r[k])) out[k] = r[k];
   for (const k of ["color", "emissive"] as const) if (isColor(r[k])) out[k] = r[k];
-  for (const k of ["opacity", "roughness", "metalness", "emissiveIntensity", "intensity"] as const) if (isNum(r[k])) out[k] = r[k];
+  for (const k of ["opacity", "roughness", "metalness", "emissiveIntensity", "intensity", "transmission", "thickness", "iridescence", "clearcoat"] as const) if (isNum(r[k])) out[k] = r[k];
   if (typeof r.visible === "boolean") out.visible = r.visible;
   const a = r.anim as Partial<Props["anim"]> | undefined;
   if (a && typeof a === "object") {

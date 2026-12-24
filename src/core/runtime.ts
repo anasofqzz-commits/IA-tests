@@ -26,10 +26,12 @@ interface Node {
   /** Cambia si hay que reconstruir el objeto (tipo, texto o imagen distintos). */
   key: string;
   obj: THREE.Object3D;
-  mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>;
   light?: THREE.PointLight | THREE.DirectionalLight;
   helper?: THREE.Mesh;
   phase: number;
+  /** Hay cristal en la escena y este objeto está fuera de él (p. ej. los ojos sobre una burbuja). */
+  outsideGlass?: boolean;
 }
 
 interface Tween {
@@ -126,6 +128,10 @@ function lerpProps(a: Props, b: Props, t: number, done = t >= 1): Props {
     metalness: lerp(a.metalness, b.metalness, t),
     emissive: lerpColor(a.emissive, b.emissive, t),
     emissiveIntensity: lerp(a.emissiveIntensity, b.emissiveIntensity, t),
+    transmission: lerp(a.transmission, b.transmission, t),
+    thickness: lerp(a.thickness, b.thickness, t),
+    iridescence: lerp(a.iridescence, b.iridescence, t),
+    clearcoat: lerp(a.clearcoat, b.clearcoat, t),
     intensity: lerp(a.intensity, b.intensity, t),
     // Lo que aparece, aparece al principio; lo que desaparece, al final.
     // "done" va aparte de t: con Muelle o Rebote t pasa de 1 antes de acabar y parpadearía.
@@ -399,7 +405,8 @@ export class SceneRuntime {
       node.mesh.userData.objId = o.id;
       node.obj = node.mesh;
     } else if (geo) {
-      const mat = new THREE.MeshStandardMaterial();
+      // Físico: permite cristal esmerilado (transmission), nacarado (iridescence) y barniz (clearcoat).
+      const mat = new THREE.MeshPhysicalMaterial({ ior: 1.25, iridescenceIOR: 1.5, iridescenceThicknessRange: [150, 600] });
       if (o.type === "plane") mat.side = THREE.DoubleSide;
       if (o.type === "icosahedron") mat.flatShading = true;
       node.mesh = new THREE.Mesh(geo, mat);
@@ -512,19 +519,60 @@ export class SceneRuntime {
       m.metalness = p.metalness;
       m.emissive.set(p.emissive);
       m.emissiveIntensity = p.emissiveIntensity;
-      const transparent = p.opacity < 1 || !!m.map;
+      // Lo que está fuera del cristal se pinta después de él (lista de transparentes):
+      // si no, el cristal lo "ve" y deja una sombra borrosa al lado (los ojos sobre la burbuja).
+      const transparent = p.opacity < 1 || !!m.map || !!n.outsideGlass;
       if (m.transparent !== transparent) {
         m.transparent = transparent;
         m.needsUpdate = true;
       }
       m.opacity = p.opacity;
-      m.depthWrite = !transparent || !!m.map;
+      m.depthWrite = p.opacity >= 1 || !!m.map;
+      if (m instanceof THREE.MeshPhysicalMaterial) {
+        m.transmission = p.transmission;
+        m.thickness = p.thickness;
+        m.iridescence = p.iridescence;
+        m.clearcoat = p.clearcoat;
+        m.clearcoatRoughness = 0.08;
+        // El cristal no tapa la luz como un objeto macizo: sombra solo si es casi opaco.
+        n.mesh.castShadow = this.castsShadow(n) && p.transmission < 0.5;
+      }
     }
     if (n.light) {
       n.light.color.set(p.color);
       n.light.intensity = p.intensity;
       n.obj.scale.set(1, 1, 1);
     }
+  }
+
+  private tmpV = new THREE.Vector3();
+  private tmpS = new THREE.Sphere();
+
+  /** Marca qué objetos quedan fuera de todos los cristales visibles. */
+  private updateGlassLayering() {
+    const glass: THREE.Sphere[] = [];
+    for (const n of this.nodes.values()) {
+      const m = n.mesh?.material;
+      if (n.mesh && m instanceof THREE.MeshPhysicalMaterial && m.transmission > 0 && n.mesh.visible) {
+        if (!n.mesh.geometry.boundingSphere) n.mesh.geometry.computeBoundingSphere();
+        glass.push(this.tmpS.copy(n.mesh.geometry.boundingSphere!).applyMatrix4(n.mesh.matrixWorld).clone());
+      }
+    }
+    for (const n of this.nodes.values()) {
+      if (!n.mesh) continue;
+      const m = n.mesh.material;
+      const isGlass = m instanceof THREE.MeshPhysicalMaterial && m.transmission > 0;
+      if (!glass.length || isGlass) {
+        n.outsideGlass = false;
+        continue;
+      }
+      n.mesh.getWorldPosition(this.tmpV);
+      n.outsideGlass = !glass.some((g) => g.containsPoint(this.tmpV));
+    }
+  }
+
+  private castsShadow(n: Node) {
+    return !!this.data?.shadows && !["plane", "text", "image"].includes(n.type);
   }
 
   private loop = () => {
@@ -550,6 +598,7 @@ export class SceneRuntime {
       const p = this.live.get(id);
       if (p) this.applyProps(n, p, time);
     }
+    this.updateGlassLayering();
     for (const hook of this.frameHooks) hook(dt);
     this.renderer.render(this.scene3, this.camera);
   };

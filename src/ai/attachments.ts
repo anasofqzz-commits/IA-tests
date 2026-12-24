@@ -89,8 +89,19 @@ export function attachmentLabel(a: Attachment) {
 
 export const base64Of = (dataUrl: string) => dataUrl.slice(dataUrl.indexOf(",") + 1);
 
+/**
+ * Convierte el data URL en Blob sin red. Ojo: fetch(dataUrl) está bloqueado dentro
+ * de claude.ai (la página no puede hacer peticiones) y fallaba con "Failed to fetch".
+ */
 export async function blobOf(a: Attachment): Promise<Blob> {
-  return (await fetch(a.dataUrl!)).blob();
+  const url = a.dataUrl!;
+  const comma = url.indexOf(",");
+  const meta = url.slice(5, comma); // "image/png;base64"
+  const mime = meta.split(";")[0] || a.mime;
+  const bin = atob(url.slice(comma + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
 }
 
 // ---------- Recortes para meter la imagen en la escena ----------

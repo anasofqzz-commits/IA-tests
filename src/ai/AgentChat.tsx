@@ -25,8 +25,11 @@ interface Msg {
 
 const MAX_FILES = 6;
 
-function friendlyError(e: unknown): string {
+function friendlyError(e: unknown, viewer = false): string {
   const msg = e instanceof Error ? e.message : String(e);
+  if (viewer && /failed to fetch|connection error|networkerror|load failed/i.test(msg)) {
+    return "No se pudo hablar con Claude desde esta vista. Recarga la página y vuelve a intentarlo.";
+  }
   if (/failed to fetch|connection error|networkerror|load failed/i.test(msg)) {
     return "No se pudo conectar con el proveedor. Revisa tu internet y la URL. Si es Ollama, arráncalo con OLLAMA_ORIGINS=*. Dentro de claude.ai el chat no puede salir a internet: usa la versión local (npm run dev).";
   }
@@ -157,7 +160,7 @@ export function AgentChat({ onOpenMcp, hidden }: { onOpenMcp: () => void; hidden
       }, ctrl.signal);
     } catch (e) {
       if (!ctrl.signal.aborted) {
-        setMsgs((m) => [...m, { role: "error", text: friendlyError(e) }]);
+        setMsgs((m) => [...m, { role: "error", text: friendlyError(e, info.kind === "claude-viewer") }]);
         // Si no llegó a cambiar nada, devolvemos el mensaje y los adjuntos a la caja para reintentar.
         if (!applied) {
           setInput((cur) => cur || text);

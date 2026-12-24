@@ -1,11 +1,16 @@
 import { Color } from "three";
-import { createObject, descendants, findState, uid } from "../core/scene-utils";
+import { findPreset, MATERIAL_PRESETS, presetProps } from "../core/materials";
+import { createObject, DEFAULT_STYLE, descendants, findState, uid } from "../core/scene-utils";
 import {
   BASE_STATE,
   EASINGS,
   EVENT_TRIGGERS,
   LOOP_ANIMS,
   OBJECT_TYPES,
+  PATTERNS,
+  SHADINGS,
+  type Pattern,
+  type Shading,
   type Easing,
   type EventTrigger,
   type ObjectType,
@@ -65,7 +70,21 @@ export const EDIT_SCENE_TOOL = {
             props: {
               type: "object",
               description:
-                "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, transmission 0-1 (cristal), thickness, iridescence 0-1 (nacarado), clearcoat 0-1 (barniz), intensity (luces), visible, anim {type, amount, speed}.",
+                "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, transmission 0-1 (cristal), thickness, ior 1-2.33 (refracción), iridescence 0-1 (nacarado), clearcoat 0-1 (barniz), sheen 0-1 + sheenColor (terciopelo), color2 '#hex' + patternScale (patrones), intensity (luces), visible, anim {type, amount, speed}.",
+            },
+            material: {
+              type: "string",
+              description: `add_object/update_object: material listo de la biblioteca (se aplica primero; luego props lo ajusta). Uno de: ${MATERIAL_PRESETS.map((m) => m.id).join(", ")}.`,
+            },
+            shading: {
+              type: "string",
+              enum: [...SHADINGS],
+              description: "Estilo de render: standard (realista), toon (dibujo animado), unlit (color plano sin luz), wireframe (malla), normal (arcoíris).",
+            },
+            pattern: {
+              type: "string",
+              enum: [...PATTERNS],
+              description: "Dibujo de la superficie mezclando color y props.color2; props.patternScale = repeticiones.",
             },
             text: { type: "string", description: "Objetos 'text': contenido del texto." },
             image: {
@@ -113,7 +132,13 @@ Modelo de la escena:
 - Eventos: start, click, mouseEnter, mouseLeave -> ir a un estado ('base' vuelve al inicial). El clic en un hijo dispara los eventos del padre.
 - Imágenes y archivos del usuario: llegan como "[Adjunto N: ...]". Si pide animar algo que sale en una imagen ("anima esa pelotita"), mete la imagen con add_object type "image", image "N" y, si es solo una parte, crop con la caja de esa parte; usa remove_background si el fondo es liso y mask "circle" si es redonda. La escala se ajusta sola a la proporción del recorte (puedes dar scale). Luego anímala (anim, estados, eventos). Si prefiere una versión 3D, constrúyela con formas imitando colores y forma.
 
-Materiales especiales (formas, no texto/imagen):
+Materiales (formas):
+- Biblioteca: pon "material": "<id>" en add_object/update_object para aplicar uno listo y ajusta encima con props (los de metal, cristal, mármol, madera, piedra, lava y agua traen su color; los demás conservan el color del objeto o el que des en props). Lista con su id: ${MATERIAL_PRESETS.map((m) => `${m.id} (${m.label})`).join(", ")}.
+- "shading": toon para estilo dibujo animado/cartoon, unlit para colores planos tipo ilustración o pegatina, wireframe para holograma o malla técnica, normal para arcoíris psicodélico. Se puede mezclar con material/props.
+- "pattern" ${PATTERNS.filter((p) => p !== "none").join("/")}: mezcla props.color y props.color2; patternScale = cuántas veces se repite (degradados: no se repiten). Para quitarlo: pattern "none".
+- Metal: metalness 1 y roughness 0-0.4 (necesita algo que reflejar: deja environment activado). Terciopelo y tela: sheen 1. Neón: emissive del mismo color, emissiveIntensity 2-3.
+
+Materiales especiales:
 - Cristal: transmission 1. Con roughness 0 es cristal limpio; con roughness alta es ESMERILADO y lo que haya dentro se ve borroso y difuminado. thickness deforma lo de dentro (más grosor = efecto lupa).
 - Nacarado / pompa / perla: iridescence 0.6-1. Barniz brillante de juguete: clearcoat 1.
 - RECETA "bola lechosa con nube de colores difuminada dentro" (degradados suaves que se mezclan), probada:
@@ -156,6 +181,11 @@ const PROP_KEYS: (keyof Props)[] = [
   "thickness",
   "iridescence",
   "clearcoat",
+  "sheen",
+  "sheenColor",
+  "ior",
+  "color2",
+  "patternScale",
   "intensity",
   "visible",
   "anim",
@@ -190,7 +220,7 @@ function cleanProps(raw: unknown, base: Props, warn: (m: string) => void): Parti
       if (typeof v === "number" && key === "scale") out.scale = [v, v, v];
       else if (isVec3(v)) out[key] = v;
       else warn(`${k} debe ser [x,y,z]`);
-    } else if (key === "color" || key === "emissive") {
+    } else if (key === "color" || key === "emissive" || key === "sheenColor" || key === "color2") {
       const hex = typeof v === "string" ? toHex(v) : null;
       if (hex) out[key] = hex;
       else warn(`${k} no es un color válido`);
@@ -240,6 +270,36 @@ export function applyActions(input: Scene, actions: SceneAction[], opts: ApplyOp
     return r.aspect;
   };
 
+  /**
+   * material (preset), shading y pattern. Devuelve las propiedades del preset para que props
+   * se aplique encima. Si el preset conserva el color, se respeta el del objeto.
+   */
+  const applyLook = (o: SceneObject, a: SceneAction, err: (m: string) => void): Partial<Props> => {
+    let props: Partial<Props> = {};
+    let style = { ...(o.material ?? DEFAULT_STYLE) };
+    if (a.material != null) {
+      const preset = findPreset(String(a.material));
+      if (!preset) err(`material "${String(a.material)}" no existe`);
+      else {
+        props = presetProps(preset);
+        style = { ...preset.style };
+      }
+    }
+    if (a.shading != null) {
+      if ((SHADINGS as readonly string[]).includes(String(a.shading))) style.shading = a.shading as Shading;
+      else err(`shading "${String(a.shading)}" no válido`);
+    }
+    if (a.pattern != null) {
+      if ((PATTERNS as readonly string[]).includes(String(a.pattern))) style.pattern = a.pattern as Pattern;
+      else err(`pattern "${String(a.pattern)}" no válido`);
+    }
+    if (a.material != null || a.shading != null || a.pattern != null) {
+      if (o.type === "text" || o.type === "image") style = { shading: style.shading === "unlit" ? "unlit" : "standard", pattern: "none" };
+      o.material = style;
+    }
+    return props;
+  };
+
   actions.forEach((a, i) => {
     const err = (m: string) => errors.push(`#${i + 1} ${a.op}: ${m}`);
     try {
@@ -248,7 +308,7 @@ export function applyActions(input: Scene, actions: SceneAction[], opts: ApplyOp
           const type = a.type as ObjectType;
           if (!OBJECT_TYPES.includes(type)) return err(`tipo "${String(a.type)}" no válido`);
           const o = createObject(type, typeof a.name === "string" ? a.name : undefined);
-          const props = cleanProps(a.props, o.base, err);
+          const props = { ...applyLook(o, a, err), ...cleanProps(a.props, o.base, err) };
           if (a.image != null) {
             const aspect = setImage(o, a);
             if (!props.scale) o.base.scale = [+(1.5 * aspect).toFixed(3), 1.5, 1];
@@ -269,7 +329,7 @@ export function applyActions(input: Scene, actions: SceneAction[], opts: ApplyOp
           if (!o) return err(`objeto "${String(a.target)}" no encontrado`);
           const st = typeof a.state === "string" ? findState(scene, a.state) : undefined;
           if (typeof a.state === "string" && !st) return err(`estado "${a.state}" no existe`);
-          const props = cleanProps(a.props, o.base, err);
+          const props = { ...applyLook(o, a, err), ...cleanProps(a.props, o.base, err) };
           if (a.image != null) {
             const aspect = setImage(o, a);
             if (!props.scale) o.base.scale = [+(o.base.scale[1] * aspect).toFixed(3), o.base.scale[1], 1];
@@ -406,6 +466,7 @@ export function describeScene(scene: Scene): string {
       type: o.type,
       parent: o.parentId,
       ...(o.text ? { text: o.text } : {}),
+      ...(o.material && (o.material.shading !== "standard" || o.material.pattern !== "none") ? { shading: o.material.shading, pattern: o.material.pattern } : {}),
       base: {
         position: b.position.map(r),
         rotation: b.rotation.map(r),
@@ -418,6 +479,9 @@ export function describeScene(scene: Scene): string {
         ...(b.transmission ? { transmission: b.transmission, thickness: b.thickness } : {}),
         ...(b.iridescence ? { iridescence: b.iridescence } : {}),
         ...(b.clearcoat ? { clearcoat: b.clearcoat } : {}),
+        ...(b.sheen ? { sheen: b.sheen, sheenColor: b.sheenColor } : {}),
+        ...(b.transmission && b.ior !== 1.5 ? { ior: b.ior } : {}),
+        ...(o.material && o.material.pattern !== "none" ? { color2: b.color2, patternScale: b.patternScale } : {}),
         ...(o.type.endsWith("Light") ? { intensity: b.intensity } : {}),
         ...(!b.visible ? { visible: false } : {}),
         ...(b.anim.type !== "none" ? { anim: b.anim } : {}),

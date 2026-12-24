@@ -1,3 +1,4 @@
+import { MATERIAL_PRESETS, presetProps } from "./materials";
 import { createObject, emptyScene, uid } from "./scene-utils";
 import type { Props, Scene, SceneObject } from "./types";
 
@@ -150,6 +151,7 @@ export function bubbleAgentScene(): Scene {
     roughness: 0.9,
     transmission: 0.9,
     thickness: 0.4,
+    ior: 1.25,
     iridescence: 0.8,
     clearcoat: 1,
   });
@@ -180,6 +182,41 @@ export function bubbleAgentScene(): Scene {
   agent.events.push({ id: uid("e"), trigger: "click", stateId: happy.id });
   agent.events.push({ id: uid("e"), trigger: "mouseLeave", stateId: "base" });
 
+  scene.objects = objs;
+  return scene;
+}
+
+/** Muestrario: una pieza por cada material de la biblioteca, girando despacio. */
+export function materialShowcaseScene(): Scene {
+  const scene = emptyScene();
+  scene.name = "Muestrario de materiales";
+  scene.background = "#e9e7ef";
+  scene.shadows = false;
+  scene.camera = { position: [0, 0, 21], target: [0, 0, 0], fov: 40 };
+  const [sun] = scene.objects;
+  sun.base.position = [3, 5, 8];
+  sun.base.intensity = 2;
+  const objs: SceneObject[] = [sun];
+  // Barra detrás para que se note la refracción de los cristales.
+  const bar = createObject("box", "Barra de fondo", { position: [0, 0, -3], scale: [30, 0.4, 0.4], color: "#ffcf4a" });
+  objs.push(bar);
+  const cols = 9;
+  const rows = Math.ceil(MATERIAL_PRESETS.length / cols);
+  MATERIAL_PRESETS.forEach((m, i) => {
+    const x = ((i % cols) - (cols - 1) / 2) * 1.5;
+    const y = ((rows - 1) / 2 - Math.floor(i / cols)) * 1.5;
+    const o = createObject(i % 3 === 1 ? "torus" : "sphere", m.label, {
+      position: [x, y, 0],
+      scale: [1.1, 1.1, 1.1],
+      color: "#8f7bff",
+      ...presetProps(m),
+      ...(m.setsColor ? {} : { color: "#8f7bff" }),
+      ...(m.id === "neon" ? { emissive: "#8f7bff" } : {}),
+      anim: { type: "spin", amount: 0, speed: 0.15 },
+    });
+    o.material = { ...m.style };
+    objs.push(o);
+  });
   scene.objects = objs;
   return scene;
 }

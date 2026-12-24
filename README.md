@@ -41,11 +41,23 @@ parpadear y hablar (boca).
 `V` seleccionar · `W`/`E`/`R` mover/rotar/escalar · `T` texto · `C` comentarios · `P` reproducir ·
 `Supr` borrar · `Ctrl+D` duplicar · `Ctrl+Z` / `Ctrl+Shift+Z` deshacer/rehacer · `Esc` salir.
 
-### Materiales de cristal
+### Materiales
 
-En *Material* de cualquier forma: **Cristal** (deja pasar la luz; con *Rugosidad* alta es
-esmerilado y lo de dentro se ve difuminado), **Grosor**, **Nacarado** (reflejos de pompa o perla)
-y **Barniz**. Ejemplo listo en *Biblioteca → Agente burbuja de cristal*: una bola lechosa con una
+En *Material* de cualquier forma:
+
+- **Biblioteca de materiales** con vista previa: plásticos, cerámica, caramelo, metales (oro, plata,
+  cromo, cobre, bronce, oro rosa, acero cepillado), cristal, esmerilado, agua, hielo, diamante,
+  gelatina, perla, holográfico, pompa de jabón, terciopelo, tela, neón, lava, mármol, madera,
+  piedra y patrones. Toca uno y luego ajusta lo que quieras (un solo Ctrl+Z lo deshace).
+- **Estilo**: realista, dibujo animado, sin luz (color plano), malla de alambre o arcoíris.
+- **Patrón**: cuadros, rayas, lunares, cuadrícula, grano, mármol, madera y degradados, con
+  *Color 2* y *Repetir*.
+- Valores finos: opacidad, rugosidad, metal, brillo, **Cristal** (con *Rugosidad* alta es
+  esmerilado y lo de dentro se ve difuminado), **Grosor**, **Refracción**, **Nacarado**,
+  **Barniz** y **Terciopelo**. Todos se pueden animar entre estados.
+
+*Biblioteca → Muestrario de materiales* enseña todos juntos. La IA conoce la biblioteca por su
+nombre ("ponle oro", "hazlo de cristal", "estilo dibujo animado"). Ejemplo listo en *Biblioteca → Agente burbuja de cristal*: una bola lechosa con una
 nube de colores difuminada dentro que gira despacio. La IA conoce la receta, así que puedes
 pedirle cosas así o mandarle una imagen para copiar.
 

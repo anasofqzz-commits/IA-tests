@@ -5,6 +5,9 @@ import {
   LIGHT_TYPES,
   LOOP_ANIMS,
   OBJECT_TYPES,
+  PATTERNS,
+  SHADINGS,
+  type MaterialStyle,
   type LightType,
   type ObjectType,
   type Props,
@@ -48,6 +51,11 @@ export function defaultProps(type: ObjectType): Props {
     thickness: 0.5,
     iridescence: 0,
     clearcoat: 0,
+    sheen: 0,
+    sheenColor: "#ffffff",
+    ior: 1.5,
+    color2: "#ffffff",
+    patternScale: 4,
     intensity: type === "directionalLight" ? 2 : type === "pointLight" ? 15 : 1,
     visible: true,
     anim: { type: "none", amount: 0.1, speed: 0.5 },
@@ -110,8 +118,8 @@ export function sanitizeProps(raw: unknown, fallback: Props): Partial<Props> {
   if (!raw || typeof raw !== "object") return out;
   const r = raw as Record<string, unknown>;
   for (const k of ["position", "rotation", "scale"] as const) if (isVec(r[k])) out[k] = r[k];
-  for (const k of ["color", "emissive"] as const) if (isColor(r[k])) out[k] = r[k];
-  for (const k of ["opacity", "roughness", "metalness", "emissiveIntensity", "intensity", "transmission", "thickness", "iridescence", "clearcoat"] as const) if (isNum(r[k])) out[k] = r[k];
+  for (const k of ["color", "emissive", "sheenColor", "color2"] as const) if (isColor(r[k])) out[k] = r[k];
+  for (const k of ["opacity", "roughness", "metalness", "emissiveIntensity", "intensity", "transmission", "thickness", "iridescence", "clearcoat", "sheen", "ior", "patternScale"] as const) if (isNum(r[k])) out[k] = r[k];
   if (typeof r.visible === "boolean") out.visible = r.visible;
   const a = r.anim as Partial<Props["anim"]> | undefined;
   if (a && typeof a === "object") {
@@ -123,6 +131,19 @@ export function sanitizeProps(raw: unknown, fallback: Props): Partial<Props> {
   }
   return out;
 }
+
+export const DEFAULT_STYLE: MaterialStyle = { shading: "standard", pattern: "none" };
+
+export function sanitizeStyle(raw: unknown): MaterialStyle | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Partial<MaterialStyle>;
+  return {
+    shading: (SHADINGS as readonly string[]).includes(r.shading as string) ? r.shading! : "standard",
+    pattern: (PATTERNS as readonly string[]).includes(r.pattern as string) ? r.pattern! : "none",
+  };
+}
+
+export const styleOf = (o: SceneObject): MaterialStyle => o.material ?? DEFAULT_STYLE;
 
 /** Comprueba un .json importado, arregla lo que esté roto y rellena campos que falten. */
 export function normalizeScene(raw: unknown): Scene {
@@ -166,6 +187,7 @@ export function normalizeScene(raw: unknown): Scene {
         ),
         ...(o.type === "text" ? { text: typeof o.text === "string" ? o.text : "" } : {}),
         ...(o.type === "image" && typeof o.image === "string" ? { image: o.image } : {}),
+        material: sanitizeStyle(o.material),
       };
     });
   const scene: Scene = {

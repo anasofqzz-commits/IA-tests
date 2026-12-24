@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EASING_LABELS } from "../core/easing";
-import { descendants, isLight, resolveProps, TYPE_LABELS, uid } from "../core/scene-utils";
+import { PATTERN_LABELS, SHADING_LABELS } from "../core/materials";
+import { descendants, isLight, resolveProps, styleOf, TYPE_LABELS, uid } from "../core/scene-utils";
+import { MaterialGallery } from "./MaterialGallery";
 import {
   BASE_STATE,
   EASINGS,
   EVENT_TRIGGERS,
   LOOP_ANIMS,
+  PATTERNS,
+  SHADINGS,
+  type MaterialStyle,
+  type Pattern,
+  type Shading,
   type Easing,
   type EventTrigger,
   type LoopAnimType,
@@ -126,6 +133,72 @@ function Row({ label, children, overridden, onReset }: { label: string; children
       </span>
       <div className="row-body">{children}</div>
     </div>
+  );
+}
+
+/** Biblioteca de materiales, estilo de render y patrón de un objeto. */
+function MaterialStyleRows({
+  obj,
+  p,
+  isOv,
+  reset,
+  set,
+}: {
+  obj: SceneObject;
+  p: Props;
+  isOv: (k: keyof Props) => boolean;
+  reset: (k: keyof Props) => () => void;
+  set: (props: Partial<Props>, live?: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const style = styleOf(obj);
+  const flat = obj.type === "text" || obj.type === "image";
+  const setStyle = (patch: Partial<MaterialStyle>) => useEditor.getState().updateObject(obj.id, { material: { ...style, ...patch } });
+  return (
+    <>
+      {!flat && (
+        <>
+          <button className="btn ghost mat-open" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            <I.sparkle /> {open ? "Cerrar biblioteca" : "Biblioteca de materiales"}
+          </button>
+          {open && <MaterialGallery onPick={(id) => useEditor.getState().applyMaterial(obj.id, id)} />}
+        </>
+      )}
+      <Row label="Estilo">
+        <select value={style.shading} onChange={(e) => setStyle({ shading: e.target.value as Shading })}>
+          {(flat ? (["standard", "unlit"] as const) : SHADINGS).map((k) => (
+            <option key={k} value={k}>
+              {SHADING_LABELS[k]}
+            </option>
+          ))}
+        </select>
+      </Row>
+      {!flat && style.shading !== "normal" && (
+        <>
+          <Row label="Patrón">
+            <select value={style.pattern} onChange={(e) => setStyle({ pattern: e.target.value as Pattern })}>
+              {PATTERNS.map((k) => (
+                <option key={k} value={k}>
+                  {PATTERN_LABELS[k]}
+                </option>
+              ))}
+            </select>
+          </Row>
+          {style.pattern !== "none" && (
+            <>
+              <Row label="Color 2" overridden={isOv("color2")} onReset={reset("color2")}>
+                <Color value={p.color2} onChange={(color2, l) => set({ color2 }, l)} />
+              </Row>
+              {style.pattern !== "gradient" && style.pattern !== "radial" && (
+                <Row label="Repetir" overridden={isOv("patternScale")} onReset={reset("patternScale")}>
+                  <Num value={p.patternScale} step={0.5} min={0.1} onChange={(patternScale, l) => set({ patternScale }, l)} />
+                </Row>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
@@ -458,6 +531,7 @@ function Inspector({ obj }: { obj: SceneObject }) {
 
       {(mesh || light) && (
         <Section title={light ? "Luz" : "Material"}>
+          {mesh && <MaterialStyleRows obj={obj} p={p} isOv={isOv} reset={reset} set={set} />}
           <Row label="Color" overridden={isOv("color")} onReset={reset("color")}>
             <Color value={p.color} onChange={(color, l) => set({ color }, l)} />
           </Row>
@@ -486,9 +560,14 @@ function Inspector({ obj }: { obj: SceneObject }) {
                     <Num value={p.transmission} step={0.01} min={0} max={1} onChange={(transmission, l) => set({ transmission }, l)} />
                   </Row>
                   {p.transmission > 0 && (
-                    <Row label="Grosor" overridden={isOv("thickness")} onReset={reset("thickness")}>
-                      <Num value={p.thickness} step={0.05} min={0} onChange={(thickness, l) => set({ thickness }, l)} />
-                    </Row>
+                    <>
+                      <Row label="Grosor" overridden={isOv("thickness")} onReset={reset("thickness")}>
+                        <Num value={p.thickness} step={0.05} min={0} onChange={(thickness, l) => set({ thickness }, l)} />
+                      </Row>
+                      <Row label="Refracción" overridden={isOv("ior")} onReset={reset("ior")}>
+                        <Num value={p.ior} step={0.01} min={1} max={2.33} onChange={(ior, l) => set({ ior }, l)} />
+                      </Row>
+                    </>
                   )}
                   <Row label="Nacarado" overridden={isOv("iridescence")} onReset={reset("iridescence")}>
                     <Num value={p.iridescence} step={0.01} min={0} max={1} onChange={(iridescence, l) => set({ iridescence }, l)} />
@@ -496,8 +575,12 @@ function Inspector({ obj }: { obj: SceneObject }) {
                   <Row label="Barniz" overridden={isOv("clearcoat")} onReset={reset("clearcoat")}>
                     <Num value={p.clearcoat} step={0.01} min={0} max={1} onChange={(clearcoat, l) => set({ clearcoat }, l)} />
                   </Row>
+                  <Row label="Terciopelo" overridden={isOv("sheen") || isOv("sheenColor")} onReset={() => (resetOverride(obj.id, "sheen"), resetOverride(obj.id, "sheenColor"))}>
+                    <Color value={p.sheenColor} onChange={(sheenColor, l) => set({ sheenColor }, l)} />
+                    <Num value={p.sheen} step={0.01} min={0} max={1} onChange={(sheen, l) => set({ sheen }, l)} />
+                  </Row>
                   {p.transmission > 0 && (
-                    <p className="hint">Cristal + rugosidad alta = esmerilado: lo que pongas dentro se verá difuminado.</p>
+                    <p className="hint">Cristal + rugosidad alta = esmerilado: lo que pongas dentro se verá difuminado. Refracción: 1.33 agua, 1.5 vidrio, 2.4 diamante.</p>
                   )}
                 </>
               )}

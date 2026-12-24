@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { easings } from "./easing";
-import { isLight, resolveProps } from "./scene-utils";
+import { applyMaterialProps, createMaterial, type AnyMaterial } from "./materials";
+import { isLight, resolveProps, styleOf } from "./scene-utils";
 import {
   BASE_STATE,
   type Easing,
@@ -26,7 +27,9 @@ interface Node {
   /** Cambia si hay que reconstruir el objeto (tipo, texto o imagen distintos). */
   key: string;
   obj: THREE.Object3D;
-  mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>;
+  mesh?: THREE.Mesh<THREE.BufferGeometry, AnyMaterial>;
+  /** Texto e imagen: su textura tiene transparencia (recorte). */
+  cutout?: boolean;
   light?: THREE.PointLight | THREE.DirectionalLight;
   helper?: THREE.Mesh;
   phase: number;
@@ -76,7 +79,11 @@ function makeGeometry(type: ObjectType): THREE.BufferGeometry | null {
   }
 }
 
-const nodeKey = (o: SceneObject) => `${o.type}|${o.text ?? ""}|${o.image ?? ""}`;
+/** Si cambia, hay que reconstruir el objeto (tipo, texto, imagen o tipo de material distintos). */
+const nodeKey = (o: SceneObject) => {
+  const st = styleOf(o);
+  return `${o.type}|${o.text ?? ""}|${o.image ?? ""}|${st.shading}|${st.pattern}`;
+};
 
 /** Texto como textura (cualquier fuente del sistema, emojis incluidos). */
 function textTexture(text: string) {
@@ -132,6 +139,11 @@ function lerpProps(a: Props, b: Props, t: number, done = t >= 1): Props {
     thickness: lerp(a.thickness, b.thickness, t),
     iridescence: lerp(a.iridescence, b.iridescence, t),
     clearcoat: lerp(a.clearcoat, b.clearcoat, t),
+    sheen: lerp(a.sheen, b.sheen, t),
+    sheenColor: lerpColor(a.sheenColor, b.sheenColor, t),
+    ior: lerp(a.ior, b.ior, t),
+    color2: lerpColor(a.color2, b.color2, t),
+    patternScale: lerp(a.patternScale, b.patternScale, t),
     intensity: lerp(a.intensity, b.intensity, t),
     // Lo que aparece, aparece al principio; lo que desaparece, al final.
     // "done" va aparte de t: con Muelle o Rebote t pasa de 1 antes de acabar y parpadearía.
@@ -382,7 +394,10 @@ export class SceneRuntime {
     const node: Node = { id: o.id, type: o.type, key: nodeKey(o), obj: new THREE.Group(), phase: hashPhase(o.id) };
     const geo = makeGeometry(o.type);
     if (o.type === "text" || o.type === "image") {
-      const mat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, alphaTest: 0.05, transparent: true });
+      // "Sin luz" muestra la imagen o el texto con sus colores exactos, sin sombras.
+      const opts = { side: THREE.DoubleSide, alphaTest: 0.05, transparent: true };
+      const mat = styleOf(o).shading === "unlit" ? new THREE.MeshBasicMaterial(opts) : new THREE.MeshStandardMaterial(opts);
+      node.cutout = true;
       let geom: THREE.BufferGeometry;
       if (o.type === "text") {
         const { tex, aspect, lines } = textTexture(o.text ?? "");
@@ -405,10 +420,9 @@ export class SceneRuntime {
       node.mesh.userData.objId = o.id;
       node.obj = node.mesh;
     } else if (geo) {
-      // Físico: permite cristal esmerilado (transmission), nacarado (iridescence) y barniz (clearcoat).
-      const mat = new THREE.MeshPhysicalMaterial({ ior: 1.25, iridescenceIOR: 1.5, iridescenceThicknessRange: [150, 600] });
+      const mat = createMaterial(styleOf(o));
       if (o.type === "plane") mat.side = THREE.DoubleSide;
-      if (o.type === "icosahedron") mat.flatShading = true;
+      if (o.type === "icosahedron" && "flatShading" in mat) mat.flatShading = true;
       node.mesh = new THREE.Mesh(geo, mat);
       node.mesh.userData.objId = o.id;
       node.obj = node.mesh;
@@ -446,7 +460,8 @@ export class SceneRuntime {
     // Los hijos se recolocarán en el siguiente setScene.
     for (const child of [...n.obj.children]) if (child !== n.helper) this.scene3.add(child);
     n.mesh?.geometry.dispose();
-    n.mesh?.material.map?.dispose();
+    const map = n.mesh && "map" in n.mesh.material ? n.mesh.material.map : null;
+    if (map && !map.userData.shared) map.dispose(); // los patrones se comparten entre objetos
     n.mesh?.material.dispose();
     n.helper?.geometry.dispose();
     (n.helper?.material as THREE.Material | undefined)?.dispose();
@@ -514,29 +529,18 @@ export class SceneRuntime {
 
     if (n.mesh) {
       const m = n.mesh.material;
-      m.color.set(p.color);
-      m.roughness = p.roughness;
-      m.metalness = p.metalness;
-      m.emissive.set(p.emissive);
-      m.emissiveIntensity = p.emissiveIntensity;
+      applyMaterialProps(m, p);
       // Lo que está fuera del cristal se pinta después de él (lista de transparentes):
       // si no, el cristal lo "ve" y deja una sombra borrosa al lado (los ojos sobre la burbuja).
-      const transparent = p.opacity < 1 || !!m.map || !!n.outsideGlass;
+      const transparent = p.opacity < 1 || !!n.cutout || !!n.outsideGlass;
       if (m.transparent !== transparent) {
         m.transparent = transparent;
         m.needsUpdate = true;
       }
       m.opacity = p.opacity;
-      m.depthWrite = p.opacity >= 1 || !!m.map;
-      if (m instanceof THREE.MeshPhysicalMaterial) {
-        m.transmission = p.transmission;
-        m.thickness = p.thickness;
-        m.iridescence = p.iridescence;
-        m.clearcoat = p.clearcoat;
-        m.clearcoatRoughness = 0.08;
-        // El cristal no tapa la luz como un objeto macizo: sombra solo si es casi opaco.
-        n.mesh.castShadow = this.castsShadow(n) && p.transmission < 0.5;
-      }
+      m.depthWrite = p.opacity >= 1 || !!n.cutout;
+      // El cristal no tapa la luz como un objeto macizo: sombra solo si es casi opaco.
+      if (m instanceof THREE.MeshPhysicalMaterial) n.mesh.castShadow = this.castsShadow(n) && p.transmission < 0.5;
     }
     if (n.light) {
       n.light.color.set(p.color);

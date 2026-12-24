@@ -51,10 +51,33 @@ export interface Props {
   iridescence: number;
   /** Barniz brillante por encima (0-1). */
   clearcoat: number;
+  /** Terciopelo / tela: brillo suave en los bordes (0-1). */
+  sheen: number;
+  sheenColor: string;
+  /** Índice de refracción del cristal (1 aire, 1.33 agua, 1.5 vidrio, 2.4 diamante). */
+  ior: number;
+  /** Segundo color de los patrones (cuadros, rayas, degradado...). */
+  color2: string;
+  /** Tamaño del patrón: cuántas veces se repite. */
+  patternScale: number;
   /** Solo luces. */
   intensity: number;
   visible: boolean;
   anim: LoopAnim;
+}
+
+/** Cómo se pinta la superficie. */
+export const SHADINGS = ["standard", "toon", "unlit", "wireframe", "normal"] as const;
+export type Shading = (typeof SHADINGS)[number];
+
+/** Dibujo de la superficie, mezclando color y color2. */
+export const PATTERNS = ["none", "checker", "stripes", "dots", "grid", "noise", "marble", "wood", "gradient", "radial"] as const;
+export type Pattern = (typeof PATTERNS)[number];
+
+/** Ajustes del material que no se animan entre estados (cambian el tipo de material). */
+export interface MaterialStyle {
+  shading: Shading;
+  pattern: Pattern;
 }
 
 export const EVENT_TRIGGERS = ["start", "click", "mouseEnter", "mouseLeave"] as const;
@@ -80,6 +103,8 @@ export interface SceneObject {
   text?: string;
   /** Solo "image": la imagen como data URL. */
   image?: string;
+  /** Estilo de render y patrón (si falta: realista y sin patrón). */
+  material?: MaterialStyle;
 }
 
 export interface SceneComment {

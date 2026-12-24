@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { findPreset, presetProps } from "../core/materials";
 import { sampleAgentScene } from "../core/sample";
 import { createObject, descendants, fixHierarchy, normalizeScene, uid } from "../core/scene-utils";
 import { BASE_STATE, type ObjectType, type Props, type Scene, type SceneObject } from "../core/types";
@@ -63,6 +64,8 @@ interface EditorState {
   /** Cambia propiedades en el estado que se está editando. */
   updateProps: (id: string, props: Partial<Props>, opts?: { history?: boolean }) => void;
   resetOverride: (id: string, key: keyof Props) => void;
+  /** Aplica un material de la biblioteca (un solo paso de deshacer). */
+  applyMaterial: (id: string, presetId: string) => void;
   deleteObject: (id: string) => void;
   duplicateObject: (id: string) => void;
   setParent: (id: string, parentId: string | null) => void;
@@ -148,6 +151,22 @@ export const useEditor = create<EditorState>((set, get) => ({
       }),
       opts,
     );
+  },
+  applyMaterial: (id, presetId) => {
+    const preset = findPreset(presetId);
+    if (!preset) return;
+    const stateId = get().editingStateId;
+    const props = presetProps(preset);
+    get().setScene((s) => ({
+      ...s,
+      objects: s.objects.map((o) => {
+        if (o.id !== id) return o;
+        // El estilo (dibujo, malla...) y el patrón son del objeto; el resto va al estado que se edita.
+        const next = { ...o, material: { ...preset.style } };
+        if (stateId === BASE_STATE) return { ...next, base: { ...o.base, ...props } };
+        return { ...next, overrides: { ...o.overrides, [stateId]: { ...o.overrides[stateId], ...props } } };
+      }),
+    }));
   },
   resetOverride: (id, key) => {
     const stateId = get().editingStateId;

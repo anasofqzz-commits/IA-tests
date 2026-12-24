@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { bubbleAgentScene, sampleAgentScene } from "../core/sample";
+import { bubbleAgentScene, materialShowcaseScene, sampleAgentScene } from "../core/sample";
 import { readAttachment } from "../ai/attachments";
 import { emptyScene, TYPE_LABELS } from "../core/scene-utils";
-import type { ObjectType, Props } from "../core/types";
+import type { ObjectType, Props, Scene } from "../core/types";
 import { I } from "./icons";
 import { openFilePicker } from "./layout";
 import { useEditor, useEditorPick } from "./store";
@@ -119,6 +119,18 @@ function RailButton({
   );
 }
 
+/** Carga una escena de ejemplo y la encuadra como su cámara. */
+function loadExample(scene: Scene) {
+  useEditor.getState().newScene(scene);
+  // El editor mira desde la cámara de la escena (la que se ve al reproducir).
+  const { runtime, orbit } = viewportApi;
+  if (runtime && orbit && scene.objects.some((o) => o.type !== "plane" && !o.type.endsWith("Light"))) {
+    runtime.camera.position.set(...scene.camera.position);
+    orbit.target.set(...scene.camera.target);
+    orbit.update();
+  }
+}
+
 export function ToolRail() {
   const { tool, setTool, playing, setPlaying } = useEditorPick("tool", "setTool", "playing", "setPlaying");
   const [flash, setFlash] = useState("");
@@ -165,7 +177,7 @@ export function ToolRail() {
             <button
               className="menu-item"
               onClick={() => {
-                useEditor.getState().newScene(sampleAgentScene());
+                loadExample(sampleAgentScene());
                 close();
               }}
             >
@@ -174,7 +186,7 @@ export function ToolRail() {
             <button
               className="menu-item"
               onClick={() => {
-                useEditor.getState().newScene(bubbleAgentScene());
+                loadExample(bubbleAgentScene());
                 close();
               }}
             >
@@ -183,7 +195,16 @@ export function ToolRail() {
             <button
               className="menu-item"
               onClick={() => {
-                useEditor.getState().newScene(emptyScene());
+                loadExample(materialShowcaseScene());
+                close();
+              }}
+            >
+              Muestrario de materiales
+            </button>
+            <button
+              className="menu-item"
+              onClick={() => {
+                loadExample(emptyScene());
                 close();
               }}
             >

@@ -1,6 +1,9 @@
 import {
   BASE_STATE,
+  EASINGS,
+  EVENT_TRIGGERS,
   LIGHT_TYPES,
+  LOOP_ANIMS,
   OBJECT_TYPES,
   type LightType,
   type ObjectType,
@@ -89,33 +92,100 @@ export function emptyScene(): Scene {
   };
 }
 
-/** Comprueba lo mínimo de un .json importado y rellena campos que falten. */
+const isVec = (v: unknown): v is [number, number, number] =>
+  Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === "number" && isFinite(n));
+const isNum = (v: unknown): v is number => typeof v === "number" && isFinite(v);
+const isColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+
+/**
+ * Se queda solo con las propiedades con el tipo correcto. Un .json editado a mano
+ * o roto no puede tumbar el motor 3D (p. ej. position: "arriba").
+ */
+export function sanitizeProps(raw: unknown, fallback: Props): Partial<Props> {
+  const out: Partial<Props> = {};
+  if (!raw || typeof raw !== "object") return out;
+  const r = raw as Record<string, unknown>;
+  for (const k of ["position", "rotation", "scale"] as const) if (isVec(r[k])) out[k] = r[k];
+  for (const k of ["color", "emissive"] as const) if (isColor(r[k])) out[k] = r[k];
+  for (const k of ["opacity", "roughness", "metalness", "emissiveIntensity", "intensity"] as const) if (isNum(r[k])) out[k] = r[k];
+  if (typeof r.visible === "boolean") out.visible = r.visible;
+  const a = r.anim as Partial<Props["anim"]> | undefined;
+  if (a && typeof a === "object") {
+    out.anim = {
+      type: (LOOP_ANIMS as readonly string[]).includes(a.type as string) ? a.type! : fallback.anim.type,
+      amount: isNum(a.amount) ? a.amount : fallback.anim.amount,
+      speed: isNum(a.speed) ? a.speed : fallback.anim.speed,
+    };
+  }
+  return out;
+}
+
+/** Comprueba un .json importado, arregla lo que esté roto y rellena campos que falten. */
 export function normalizeScene(raw: unknown): Scene {
   const s = raw as Partial<Scene>;
   if (!s || typeof s !== "object" || !Array.isArray(s.objects)) {
     throw new Error("El archivo no es una escena de Foundly Studio válida.");
   }
   const base = emptyScene();
+  const states = (Array.isArray(s.states) ? s.states : [])
+    .filter((st) => st && typeof st.id === "string")
+    .map((st, i) => ({
+      id: st.id,
+      name: typeof st.name === "string" && st.name.trim() ? st.name : `Estado ${i + 1}`,
+      duration: isNum(st.duration) && st.duration >= 0 ? st.duration : 0.5,
+      easing: (EASINGS as readonly string[]).includes(st.easing) ? st.easing : ("easeInOut" as const),
+    }));
+  const stateIds = new Set([BASE_STATE, ...states.map((st) => st.id)]);
+  const usedIds = new Set<string>();
   const objects = s.objects
     .filter((o) => o && typeof o.id === "string" && (OBJECT_TYPES as readonly string[]).includes(o.type))
-    .map((o) => ({
-      ...o,
-      name: typeof o.name === "string" ? o.name : TYPE_LABELS[o.type],
-      parentId: o.parentId ?? null,
-      base: { ...defaultProps(o.type), ...o.base },
-      overrides: o.overrides && typeof o.overrides === "object" ? o.overrides : {},
-      events: Array.isArray(o.events) ? o.events : [],
-    }));
-  const states = Array.isArray(s.states) ? s.states.filter((st) => st && typeof st.id === "string") : [];
+    .map((o) => {
+      const def = defaultProps(o.type);
+      const baseProps = { ...def, ...sanitizeProps(o.base, def) };
+      const overrides: Record<string, Partial<Props>> = {};
+      if (o.overrides && typeof o.overrides === "object") {
+        for (const [sid, ov] of Object.entries(o.overrides)) if (stateIds.has(sid)) overrides[sid] = sanitizeProps(ov, baseProps);
+      }
+      // Ids repetidos (copiar y pegar a mano) romperían la selección y la jerarquía.
+      let id = o.id;
+      while (usedIds.has(id)) id = uid();
+      usedIds.add(id);
+      return {
+        ...o,
+        id,
+        name: typeof o.name === "string" ? o.name : TYPE_LABELS[o.type],
+        parentId: typeof o.parentId === "string" ? o.parentId : null,
+        base: baseProps,
+        overrides,
+        events: (Array.isArray(o.events) ? o.events : []).filter(
+          (e) => e && (EVENT_TRIGGERS as readonly string[]).includes(e.trigger) && stateIds.has(e.stateId),
+        ),
+        ...(o.type === "text" ? { text: typeof o.text === "string" ? o.text : "" } : {}),
+        ...(o.type === "image" && typeof o.image === "string" ? { image: o.image } : {}),
+      };
+    });
   const scene: Scene = {
     ...base,
     ...s,
     format: "foundly-scene",
     version: 1,
-    camera: { ...base.camera, ...s.camera },
+    name: typeof s.name === "string" ? s.name : base.name,
+    background: isColor(s.background) ? s.background : base.background,
+    ambient: isNum(s.ambient) ? s.ambient : base.ambient,
+    environment: typeof s.environment === "boolean" ? s.environment : base.environment,
+    shadows: typeof s.shadows === "boolean" ? s.shadows : base.shadows,
+    colorProfile: s.colorProfile === "Linear" ? "Linear" : "sRGB",
+    snap: isNum(s.snap) ? s.snap : 0,
+    camera: {
+      position: isVec(s.camera?.position) ? s.camera.position : base.camera.position,
+      target: isVec(s.camera?.target) ? s.camera.target : base.camera.target,
+      fov: isNum(s.camera?.fov) && s.camera.fov > 1 && s.camera.fov < 170 ? s.camera.fov : base.camera.fov,
+    },
     states,
-    startStateId: states.some((st) => st.id === s.startStateId) ? s.startStateId! : BASE_STATE,
-    comments: Array.isArray(s.comments) ? s.comments : [],
+    startStateId: stateIds.has(s.startStateId as string) ? s.startStateId! : BASE_STATE,
+    comments: (Array.isArray(s.comments) ? s.comments : []).filter(
+      (c) => c && typeof c.id === "string" && typeof c.text === "string" && isVec(c.position),
+    ),
     objects,
   };
   return fixHierarchy(scene);

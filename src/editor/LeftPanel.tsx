@@ -130,18 +130,19 @@ export function SheetHandle() {
 export function LeftPanel({ onOpenMcp, compact }: { onOpenMcp: () => void; compact: boolean }) {
   const { saveError, scene, setScene, leftTab, setLeftTab, toggleLeft, leftCollapsed, past, future, undo, redo, setSheet } = useEditorPick("saveError", "scene", "setScene", "leftTab", "setLeftTab", "toggleLeft", "leftCollapsed", "past", "future", "undo", "redo", "setSheet");
 
-  if (leftCollapsed && !compact) {
-    return (
+  // El panel plegado se oculta, pero no se desmonta: así no se pierde la conversación con la IA.
+  const collapsed = leftCollapsed && !compact;
+
+  return (
+    <>
+    {collapsed && (
       <div className="left collapsed">
         <button className="icon-btn" title="Mostrar panel" onClick={toggleLeft}>
           <I.sidebar />
         </button>
       </div>
-    );
-  }
-
-  return (
-    <aside className="left">
+    )}
+    <aside className="left" hidden={collapsed}>
       {compact && <SheetHandle />}
       <header className="left-head">
         <Popover
@@ -237,8 +238,11 @@ export function LeftPanel({ onOpenMcp, compact }: { onOpenMcp: () => void; compa
         </Popover>
       </div>
 
-      {leftTab === "agent" ? <AgentChat onOpenMcp={onOpenMcp} /> : <Layers />}
+      {/* El chat sigue montado al ir a Capas para no perder la conversación. */}
+      <AgentChat onOpenMcp={onOpenMcp} hidden={leftTab !== "agent"} />
+      {leftTab === "layers" && <Layers />}
     </aside>
+    </>
   );
 }
 

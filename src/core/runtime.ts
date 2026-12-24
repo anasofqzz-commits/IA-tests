@@ -78,11 +78,14 @@ const nodeKey = (o: SceneObject) => `${o.type}|${o.text ?? ""}|${o.image ?? ""}`
 
 /** Texto como textura (cualquier fuente del sistema, emojis incluidos). */
 function textTexture(text: string) {
-  const lines = (text || " ").split("\n");
-  const px = 128;
-  const font = `600 ${px}px Inter, system-ui, sans-serif`;
+  const lines = (text || " ").split("\n").slice(0, 60);
   const c = document.createElement("canvas");
   const ctx = c.getContext("2d")!;
+  // Textos muy largos: letra más pequeña para que el lienzo no pase del máximo de la GPU (si no, sale en blanco).
+  ctx.font = "600 128px Inter, system-ui, sans-serif";
+  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width), 1);
+  const px = Math.max(8, Math.floor(Math.min(128, (128 * 3800) / widest, 3800 / (lines.length * 1.2 + 0.2))));
+  const font = `600 ${px}px Inter, system-ui, sans-serif`;
   ctx.font = font;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width), 1) + px * 0.4;
   const h = lines.length * px * 1.2 + px * 0.2;
@@ -112,7 +115,7 @@ const tmpB = new THREE.Color();
 const lerpColor = (a: string, b: string, t: number) =>
   a === b ? a : "#" + tmpA.set(a).lerp(tmpB.set(b), t).getHexString();
 
-function lerpProps(a: Props, b: Props, t: number): Props {
+function lerpProps(a: Props, b: Props, t: number, done = t >= 1): Props {
   return {
     position: lerp3(a.position, b.position, t),
     rotation: lerp3(a.rotation, b.rotation, t),
@@ -125,7 +128,8 @@ function lerpProps(a: Props, b: Props, t: number): Props {
     emissiveIntensity: lerp(a.emissiveIntensity, b.emissiveIntensity, t),
     intensity: lerp(a.intensity, b.intensity, t),
     // Lo que aparece, aparece al principio; lo que desaparece, al final.
-    visible: t >= 1 ? b.visible : a.visible || b.visible,
+    // "done" va aparte de t: con Muelle o Rebote t pasa de 1 antes de acabar y parpadearía.
+    visible: done ? b.visible : a.visible || b.visible,
     anim: b.anim,
   };
 }
@@ -158,8 +162,17 @@ export class SceneRuntime {
   currentStateId = BASE_STATE;
   /** Si false, las animaciones en bucle se pausan (útil al editar). */
   loopsEnabled = true;
+  private _interactive = true;
   /** Si true, los eventos (clic, hover...) disparan transiciones. */
-  interactive = true;
+  get interactive() {
+    return this._interactive;
+  }
+  set interactive(on: boolean) {
+    this._interactive = on;
+    // Olvida qué había bajo el ratón: si no, al volver a reproducir saltaría un "mouseLeave" viejo.
+    this.hovered = null;
+    this.renderer.domElement.style.cursor = "";
+  }
 
   constructor(container: HTMLElement, opts: RuntimeOptions = {}) {
     this.container = container;
@@ -323,7 +336,9 @@ export class SceneRuntime {
       if (n.mesh && n.mesh.visible) targets.push(n.mesh);
       if (n.helper && n.helper.visible) targets.push(n.helper);
     }
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
+    // Una pieza visible dentro de un grupo oculto tampoco se ve: no se puede tocar.
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+    const hit = this.raycaster.intersectObjects(targets, false).find((h) => shown(h.object));
     if (!hit) return null;
     let o: THREE.Object3D | null = hit.object;
     while (o && !o.userData.objId) o = o.parent;
@@ -372,6 +387,8 @@ export class SceneRuntime {
         geom = new THREE.PlaneGeometry(1, 1);
         if (o.image) {
           new THREE.TextureLoader().load(o.image, (tex) => {
+            // Si el objeto se borró mientras cargaba, no se usa la textura.
+            if (this.nodes.get(o.id) !== node) return tex.dispose();
             tex.colorSpace = THREE.SRGBColorSpace;
             mat.map = tex;
             mat.needsUpdate = true;
@@ -521,7 +538,7 @@ export class SceneRuntime {
       const k = raw >= 1 ? 1 : tw.ease(raw);
       for (const [id, to] of tw.to) {
         const from = tw.from.get(id) ?? to;
-        this.live.set(id, lerpProps(from, to, k));
+        this.live.set(id, lerpProps(from, to, k, raw >= 1));
       }
       if (raw >= 1) {
         this.live = new Map(tw.to);

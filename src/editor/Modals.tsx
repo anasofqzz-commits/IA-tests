@@ -1,10 +1,41 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useBridge } from "../ai/mcpBridge";
 import { I } from "./icons";
 import { downloadScene, openSceneFile } from "./LeftPanel";
 import { useEditor } from "./store";
 
+/**
+ * Copia texto. Dentro de claude.ai o en http el portapapeles moderno puede estar
+ * bloqueado; entonces se usa el método antiguo.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+}
+
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
@@ -28,13 +59,10 @@ function CopyBlock({ code }: { code: string }) {
       <button
         className="btn ghost sm"
         onClick={() => {
-          navigator.clipboard
-            .writeText(code)
-            .then(() => {
-              setOk(true);
-              setTimeout(() => setOk(false), 1500);
-            })
-            .catch(() => setOk(false));
+          copyText(code).then((done) => {
+            setOk(done);
+            if (done) setTimeout(() => setOk(false), 1500);
+          });
         }}
       >
         {ok ? "¡Copiado!" : "Copiar"}
@@ -115,10 +143,7 @@ export function ShareModal({ onClose }: { onClose: () => void }) {
         <button
           className="btn ghost"
           onClick={() => {
-            navigator.clipboard
-              .writeText(JSON.stringify(useEditor.getState().scene))
-              .then(() => setCopied(true))
-              .catch(() => setCopied(false));
+            copyText(JSON.stringify(useEditor.getState().scene)).then(setCopied);
           }}
         >
           {copied ? "¡Copiado!" : "Copiar"}

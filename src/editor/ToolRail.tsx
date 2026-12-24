@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { sampleAgentScene } from "../core/sample";
+import { readAttachment } from "../ai/attachments";
 import { emptyScene, TYPE_LABELS } from "../core/scene-utils";
 import type { ObjectType, Props } from "../core/types";
 import { I } from "./icons";
@@ -20,26 +21,42 @@ export const OBJECT_ITEMS: Item[] = (
   ["box", "sphere", "cylinder", "cone", "torus", "capsule", "icosahedron", "group", "pointLight", "directionalLight"] as ObjectType[]
 ).map((type) => ({ label: TYPE_LABELS[type], type }));
 
-/** Abre un selector de archivos y crea un objeto imagen. */
+/**
+ * Abre un selector de archivos y crea un objeto imagen. Las fotos grandes del móvil
+ * se reducen: una de 12 MP llenaría el guardado del navegador y haría ir lento el editor.
+ */
 export function pickImage() {
-  openFilePicker("image/*", false, ([file]) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const src = reader.result as string;
-      const img = new Image();
-      img.onload = () => {
-        const aspect = img.width / img.height || 1;
-        useEditor
-          .getState()
-          .addObject("image", { image: src, name: file.name.replace(/\.[^.]+$/, "") }, {
-            scale: [1.5 * aspect, 1.5, 1],
-            position: [0, 1, 0],
-          });
-      };
-      img.src = src;
-    };
-    reader.readAsDataURL(file);
+  openFilePicker("image/*", false, async ([file]) => {
+    try {
+      // Los SVG se reducen solos: se rasterizan con su propio tamaño.
+      const a =
+        file.type === "image/svg+xml" ? await svgAsImage(file) : await readAttachment(file, 0);
+      if (a.kind !== "image") throw new Error("Ese archivo no es una imagen.");
+      const aspect = (a.width ?? 1) / (a.height ?? 1) || 1;
+      useEditor.getState().addObject("image", { image: a.dataUrl, name: file.name.replace(/\.[^.]+$/, "") || "Imagen" }, {
+        scale: [+(1.5 * aspect).toFixed(3), 1.5, 1],
+        position: [0, 1, 0],
+      });
+    } catch (e) {
+      useEditor.setState({ saveError: e instanceof Error ? e.message : "No se pudo abrir la imagen." });
+    }
   });
+}
+
+async function svgAsImage(file: File) {
+  const dataUrl = await new Promise<string>((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result as string);
+    r.onerror = () => fail(new Error("No se pudo leer el SVG."));
+    r.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((ok, fail) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = () => fail(new Error("No se pudo leer el SVG."));
+    i.src = dataUrl;
+  });
+  return { kind: "image" as const, dataUrl, width: img.naturalWidth || 1, height: img.naturalHeight || 1 };
 }
 
 export function AddMenuItems({ items, onDone }: { items: Item[]; onDone: () => void }) {

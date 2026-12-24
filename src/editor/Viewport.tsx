@@ -75,11 +75,14 @@ export function Viewport() {
       const id = o?.userData.objId as string | undefined;
       if (!o || !id) return;
       const obj = st.scene.objects.find((x) => x.id === id);
-      const props: Parameters<typeof st.updateProps>[1] = {
-        position: [round(o.position.x), round(o.position.y), round(o.position.z)],
-        rotation: [round(o.rotation.x * RAD), round(o.rotation.y * RAD), round(o.rotation.z * RAD)],
-      };
-      if (obj && !isLight(obj.type)) props.scale = [round(o.scale.x), round(o.scale.y), round(o.scale.z)];
+      if (!obj) return;
+      // Solo se guarda lo que cambia el gizmo: si se mueve un objeto en un estado,
+      // ese estado no se queda también con una copia de la rotación y la escala.
+      const props: Parameters<typeof st.updateProps>[1] = {};
+      if (gizmo.mode === "translate") props.position = [round(o.position.x), round(o.position.y), round(o.position.z)];
+      else if (gizmo.mode === "rotate")
+        props.rotation = [round(o.rotation.x * RAD), round(o.rotation.y * RAD), round(o.rotation.z * RAD)];
+      else if (!isLight(obj.type)) props.scale = [round(o.scale.x), round(o.scale.y), round(o.scale.z)];
       st.updateProps(id, props, { history: false });
     });
 

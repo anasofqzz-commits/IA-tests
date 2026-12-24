@@ -57,6 +57,7 @@ kbd { margin-left: auto; color: var(--muted); }
 
 /* ---------- Panel izquierdo ---------- */
 .left { width: 330px; background: var(--bg); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.left[hidden], .agent[hidden] { display: none; }
 .left.collapsed { width: 52px; align-items: center; padding-top: 12px; }
 .left-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px; border-bottom: 1px solid var(--line); }
 .file-name { flex: 1; background: transparent; font-size: 14.5px; font-weight: 500; padding: 4px 6px; }
@@ -143,6 +144,9 @@ kbd { margin-left: auto; color: var(--muted); }
 /* ---------- Escenario ---------- */
 .stage { position: relative; min-width: 0; }
 .viewport, .viewport-canvas { position: absolute; inset: 0; }
+/* Mantener pulsado en el 3D no debe abrir el menú de "guardar imagen" ni seleccionar texto. */
+.viewport-canvas canvas { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.rail, .topbar, .gizmo-switch, .layer, .state-chip, .chip { -webkit-user-select: none; user-select: none; }
 .viewport.is-commenting canvas { cursor: crosshair; }
 .rail {
   position: absolute; left: 16px; top: 22px; z-index: 10; display: flex; flex-direction: column; gap: 4px;
@@ -322,6 +326,7 @@ kbd { margin-left: auto; color: var(--muted); }
   .agent-cards { padding: 0 12px 8px; gap: 8px; }
   .card { padding: 10px 12px; }
   .card-mcp { display: none; }
+  .tabs .pop .menu, .left-head .menu { max-height: 45dvh; overflow: auto; }
   .agent-cards .card div span { display: none; }
   .prompt { margin: 0 12px 12px; }
   .prompt textarea { height: 88px; padding: 12px 14px 44px; }

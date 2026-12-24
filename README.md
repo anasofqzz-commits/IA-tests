@@ -98,6 +98,10 @@ claude mcp add foundly-studio -- node /ruta/completa/a/IA-tests/mcp/server.mjs
 Luego en el editor: *Conectar con MCP → Conectar*. El agente tiene las herramientas
 `get_scene`, `edit_scene`, `play_state` y `export_scene`.
 
+Por seguridad, el servidor solo acepta el editor abierto en `localhost` o `127.0.0.1`: otra web
+no puede conectarse y hacerse pasar por él. Si abres el editor desde otra dirección tuya,
+añádela con `FOUNDLY_MCP_ORIGINS=https://tu-direccion` al arrancar el servidor.
+
 ## Estructura
 
 ```

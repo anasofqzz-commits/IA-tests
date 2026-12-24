@@ -47,24 +47,36 @@ export async function createPlayer(
 ): Promise<FoundlyPlayer> {
   const runtime = new SceneRuntime(container, { maxPixelRatio: opts.maxPixelRatio });
   let cleanupOrbit: (() => void) | undefined;
+  let orbit: OrbitControls | undefined;
 
   const load = async (s: Scene | string) => {
     const scene = await fetchScene(s);
     runtime.setScene(scene, scene.startStateId || BASE_STATE);
     if (opts.transparent) runtime.scene3.background = null;
     runtime.applyCameraSettings();
+    if (orbit) {
+      orbit.target.set(...scene.camera.target);
+      orbit.update();
+    }
     runtime.fireStart();
   };
-  await load(src);
+  try {
+    await load(src);
+  } catch (e) {
+    // Si la escena no carga, no dejamos un lienzo vacío colgando en la página.
+    runtime.dispose();
+    throw e;
+  }
 
   if (opts.orbit) {
-    const orbit = new OrbitControls(runtime.camera, runtime.renderer.domElement);
+    orbit = new OrbitControls(runtime.camera, runtime.renderer.domElement);
     orbit.target.set(...runtime.getScene().camera.target);
     orbit.enableDamping = true;
-    const off = runtime.onFrame(() => orbit.update());
+    const o = orbit;
+    const off = runtime.onFrame(() => o.update());
     cleanupOrbit = () => {
       off();
-      orbit.dispose();
+      o.dispose();
     };
   }
 

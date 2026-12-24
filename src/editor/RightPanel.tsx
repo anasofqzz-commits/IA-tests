@@ -295,6 +295,22 @@ function PagePanel() {
               <input
                 value={editing.name}
                 onFocus={() => useEditor.getState().checkpoint()}
+                onBlur={() => {
+                  // El reproductor busca los estados por nombre: no pueden quedar vacíos ni repetidos.
+                  const fixName = (s: typeof scene) => {
+                    const others = new Set(s.states.filter((x) => x.id !== editing.id).map((x) => x.name.trim().toLowerCase()));
+                    let name = editing.name.trim() || "Estado";
+                    if (name.toLowerCase() === "base") name = "Base 2";
+                    let n = 2;
+                    const root = name;
+                    while (others.has(name.toLowerCase())) name = `${root} ${n++}`;
+                    return name;
+                  };
+                  const name = fixName(scene);
+                  if (name !== editing.name)
+                    setScene((s) => ({ ...s, states: s.states.map((x) => (x.id === editing.id ? { ...x, name } : x)) }), { history: false });
+                }}
+                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                 onChange={(e) =>
                   setScene((s) => ({ ...s, states: s.states.map((x) => (x.id === editing.id ? { ...x, name: e.target.value } : x)) }), {
                     history: false,

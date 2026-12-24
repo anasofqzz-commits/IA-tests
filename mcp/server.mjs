@@ -17,7 +17,29 @@ let browser = null;
 let nextId = 1;
 const pending = new Map();
 
-const wss = new WebSocketServer({ host: "127.0.0.1", port: PORT });
+// Solo el editor abierto en este ordenador puede conectarse. Sin esto, cualquier web que
+// visites podría conectarse a este puerto, hacerse pasar por el editor y mentirle al agente.
+const EXTRA_ORIGINS = (process.env.FOUNDLY_MCP_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
+function originAllowed(origin) {
+  if (!origin) return true; // clientes que no son navegadores (pruebas locales)
+  if (EXTRA_ORIGINS.includes(origin)) return true;
+  try {
+    const u = new URL(origin);
+    return (u.protocol === "http:" || u.protocol === "https:") && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+const wss = new WebSocketServer({
+  host: "127.0.0.1",
+  port: PORT,
+  verifyClient: ({ origin }, done) => {
+    const ok = originAllowed(origin);
+    if (!ok) log(`conexión rechazada desde ${origin} (añádela a FOUNDLY_MCP_ORIGINS si es tuya)`);
+    done(ok, 403, "Origen no permitido");
+  },
+});
 wss.on("listening", () => log(`esperando al editor en ws://127.0.0.1:${PORT}`));
 let portError = null;
 wss.on("error", (e) => {

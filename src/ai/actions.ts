@@ -186,7 +186,8 @@ function cleanProps(raw: unknown, base: Props, warn: (m: string) => void): Parti
       if (!a || (a.type && !LOOP_ANIMS.includes(a.type))) {
         out.anim = { ...base.anim, type: "none" };
       } else {
-        out.anim = { ...base.anim, ...a } as Props["anim"];
+        const num = (v: unknown, d: number) => (typeof v === "number" && isFinite(v) ? v : d);
+        out.anim = { type: a.type ?? base.anim.type, amount: num(a.amount, base.anim.amount), speed: num(a.speed, base.anim.speed) };
       }
     } else if (typeof v === "number" && isFinite(v)) {
       out[key] = v as never;
@@ -339,7 +340,11 @@ export function applyActions(input: Scene, actions: SceneAction[], opts: ApplyOp
           break;
         }
         case "set_scene": {
-          if (typeof a.background === "string") scene.background = a.background;
+          if (typeof a.background === "string") {
+            const hex = toHex(a.background);
+            if (hex) scene.background = hex;
+            else err("background no es un color válido");
+          }
           if (typeof a.ambient === "number") scene.ambient = a.ambient;
           if (typeof a.environment === "boolean") scene.environment = a.environment;
           if (typeof a.shadows === "boolean") scene.shadows = a.shadows;

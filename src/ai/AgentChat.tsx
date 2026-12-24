@@ -48,7 +48,7 @@ function loadCfg(): AgentConfig {
   return { provider: "anthropic", apiKey: "", model: PROVIDERS.anthropic.defaultModel, baseUrl: "" };
 }
 
-export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
+export function AgentChat({ onOpenMcp, hidden }: { onOpenMcp: () => void; hidden?: boolean }) {
   const [cfg, setCfg] = useState<AgentConfig>(loadCfg);
   const [showSettings, setShowSettings] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -123,6 +123,7 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
     setMsgs((m) => [...m, { role: "user", text, files }, { role: "assistant", text: "" }]);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    let applied = false;
 
     const appendText = (delta: string) =>
       setMsgs((m) => {
@@ -145,6 +146,7 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
             },
           });
           ed.setScene(r.scene);
+          applied = true;
           setMsgs((m) => [
             ...m.filter((x) => !(x.role === "assistant" && !x.text)),
             { role: "note", text: `✦ ${r.log.length} cambio${r.log.length === 1 ? "" : "s"}${r.errors.length ? ` · ${r.errors.length} error(es)` : ""}` },
@@ -154,7 +156,14 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
         },
       }, ctrl.signal);
     } catch (e) {
-      if (!ctrl.signal.aborted) setMsgs((m) => [...m, { role: "error", text: friendlyError(e) }]);
+      if (!ctrl.signal.aborted) {
+        setMsgs((m) => [...m, { role: "error", text: friendlyError(e) }]);
+        // Si no llegó a cambiar nada, devolvemos el mensaje y los adjuntos a la caja para reintentar.
+        if (!applied) {
+          setInput((cur) => cur || text);
+          setPending((cur) => (cur.length ? cur : files));
+        }
+      }
     } finally {
       setMsgs((m) => m.filter((x) => !(x.role === "assistant" && !x.text)));
       setBusy(false);
@@ -165,6 +174,7 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
   return (
     <div
       className={`agent ${dragOver ? "drag-over" : ""}`}
+      hidden={hidden}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();

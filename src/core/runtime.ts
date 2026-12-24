@@ -148,7 +148,7 @@ export class SceneRuntime {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private hovered: string | null = null;
-  private downAt = { x: 0, y: 0 };
+  private downAt = { x: 0, y: 0, touch: false };
   private listeners = new Set<RuntimeEventListener>();
   private frameHooks = new Set<(dt: number) => void>();
   private readonly editor: boolean;
@@ -542,6 +542,8 @@ export class SceneRuntime {
     const h = this.container.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    // En pantallas verticales (móvil) se abre el plano para que la escena quepa a lo ancho.
+    this.camera.zoom = w < h ? Math.pow(w / h, 0.8) : 1;
     this.camera.updateProjectionMatrix();
   }
 
@@ -570,7 +572,8 @@ export class SceneRuntime {
   }
 
   private onPointerMove = (e: PointerEvent) => {
-    if (!this.interactive || !this.data) return;
+    // Con el dedo no hay "pasar por encima": solo cuenta el toque (clic).
+    if (!this.interactive || !this.data || e.pointerType === "touch") return;
     this.setHovered(this.pick(e.clientX, e.clientY));
   };
 
@@ -589,18 +592,18 @@ export class SceneRuntime {
     this.renderer.domElement.style.cursor = id && this.hasEventUp(id, "click") ? "pointer" : "";
   }
 
-  private onPointerLeave = () => {
-    if (this.interactive && this.data) this.setHovered(null);
+  private onPointerLeave = (e: PointerEvent) => {
+    if (this.interactive && this.data && e.pointerType !== "touch") this.setHovered(null);
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    this.downAt = { x: e.clientX, y: e.clientY };
+    this.downAt = { x: e.clientX, y: e.clientY, touch: e.pointerType === "touch" };
   };
 
   private onClick = (e: MouseEvent) => {
     if (!this.interactive || !this.data) return;
     // Si se arrastró para girar la cámara, no es un clic.
-    if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 5) return;
+    if (Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > (this.downAt.touch ? 12 : 5)) return;
     const id = this.pick(e.clientX, e.clientY);
     if (!id) return;
     // El clic sube por los padres hasta el primero que tenga eventos de clic.

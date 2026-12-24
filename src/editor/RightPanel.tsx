@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { EASING_LABELS } from "../core/easing";
-import { isLight, resolveProps, TYPE_LABELS, uid } from "../core/scene-utils";
+import { descendants, isLight, resolveProps, TYPE_LABELS, uid } from "../core/scene-utils";
 import {
   BASE_STATE,
   EASINGS,
@@ -16,10 +16,11 @@ import {
 import { I } from "./icons";
 import { selectedObject, useEditor, useEditorPick } from "./store";
 import { viewportApi } from "./Viewport";
+import { reparentKeepingPlace, SheetHandle } from "./LeftPanel";
 
 const TRIGGER_LABELS: Record<EventTrigger, string> = {
   start: "Al empezar",
-  click: "Al hacer clic",
+  click: "Al hacer clic / tocar",
   mouseEnter: "Al pasar el ratón",
   mouseLeave: "Al quitar el ratón",
 };
@@ -147,13 +148,21 @@ function Section({ title, children, right }: { title: string; children: ReactNod
 
 // ---------- Panel ----------
 
-export function RightPanel({ onShare, onExport }: { onShare: () => void; onExport: () => void }) {
+export function RightPanel({ onShare, onExport, compact }: { onShare: () => void; onExport: () => void; compact: boolean }) {
   const obj = useEditor(selectedObject);
   const zoom = useEditor((s) => s.zoom);
+  const setSheet = useEditor((s) => s.setSheet);
   return (
     <aside className="right">
+      {compact && <SheetHandle />}
       <header className="right-head">
-        <span className="avatar">A</span>
+        {compact ? (
+          <button className="icon-btn" title="Cerrar" onClick={() => setSheet(null)}>
+            <I.x />
+          </button>
+        ) : (
+          <span className="avatar">A</span>
+        )}
         <span className="grow" />
         <select
           className="zoom"
@@ -400,6 +409,21 @@ function Inspector({ obj }: { obj: SceneObject }) {
             {vec("scale", 0.02)}
           </Row>
         )}
+        <Row label="Dentro de">
+          <select
+            value={obj.parentId ?? ""}
+            onChange={(e) => reparentKeepingPlace(obj.id, e.target.value || null)}
+          >
+            <option value="">— Escena (sin grupo)</option>
+            {scene.objects
+              .filter((g) => g.type === "group" && g.id !== obj.id && !descendants(scene, obj.id).includes(g.id))
+              .map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+          </select>
+        </Row>
         <Row label="Visible" overridden={isOv("visible")} onReset={reset("visible")}>
           <input type="checkbox" checked={p.visible} onChange={(e) => set({ visible: e.target.checked })} />
         </Row>

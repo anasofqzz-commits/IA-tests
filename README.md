@@ -41,6 +41,15 @@ parpadear y hablar (boca).
 `V` seleccionar · `W`/`E`/`R` mover/rotar/escalar · `T` texto · `C` comentarios · `P` reproducir ·
 `Supr` borrar · `Ctrl+D` duplicar · `Ctrl+Z` / `Ctrl+Shift+Z` deshacer/rehacer · `Esc` salir.
 
+### Móvil, iPad y PC
+
+En pantallas estrechas (móvil, iPad en vertical) el 3D ocupa toda la pantalla. Arriba hay una
+barra con **Agente IA**, **Capas**, deshacer/rehacer, reproducir y **Ajustes**. Los paneles se
+abren encima: desde abajo en el móvil (toca el asa para agrandarlos) y desde el lado en la tablet.
+Las herramientas están en una barra abajo que se desliza. Con un objeto seleccionado aparecen
+Mover/Rotar/Escalar, Ajustes y Borrar. Para meter un objeto en un grupo sin arrastrar, usa
+*Ajustes → Dentro de*.
+
 ## Usarlo en Foundly (o en cualquier web)
 
 ```bash
@@ -72,6 +81,13 @@ Claude, sin clave. La primera vez pide permiso. "Descargar .json" también funci
 y el modelo. La clave se queda en tu navegador y va directa al proveedor. Con Claude se usa
 `claude-opus-5-5` por defecto (con reintento automático en otro modelo si rechaza una petición).
 Ollama es local y gratis (arráncalo con `OLLAMA_ORIGINS=*`).
+
+**Imágenes y archivos en el chat**: pulsa el clip, pega una imagen o arrástrala al chat
+(imágenes, PDF y archivos de texto, hasta 6 por mensaje). Ejemplo: sube una foto y escribe
+"¿Ves la imagen? Quiero que me animes esa pelotita". La IA ve la imagen y puede meterla en la
+escena entera o solo una parte: la recorta, le quita el fondo liso, le da forma redonda si hace
+falta, y luego la anima. Los PDF solo van con Claude por clave API. Los demás proveedores
+necesitan un modelo que vea imágenes.
 
 **Por MCP** (Claude Code, Claude Desktop, Cursor…):
 

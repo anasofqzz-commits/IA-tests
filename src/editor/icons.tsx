@@ -167,6 +167,29 @@ export const I = {
       <path d="M15 14l4.5-4.5L15 5M19.5 9.5H9a4.5 4.5 0 000 9h3" />
     </svg>
   ),
+  clip: (p: P) => (
+    <svg {...base(p)}>
+      <path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.1-8.1a3.3 3.3 0 014.7 4.7l-8 8a1.7 1.7 0 01-2.4-2.4l7.3-7.3" />
+    </svg>
+  ),
+  sliders: (p: P) => (
+    <svg {...base(p)}>
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </svg>
+  ),
+  layers: (p: P) => (
+    <svg {...base(p)}>
+      <path d="M12 4l8 4.5-8 4.5-8-4.5z" />
+      <path d="M4 12.5l8 4.5 8-4.5M4 16.5l8 4.5 8-4.5" />
+    </svg>
+  ),
+  sparkle: (p: P) => (
+    <svg {...base(p)}>
+      <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9zM18.5 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+    </svg>
+  ),
 };
 
 export const Logo = (p: P) => (

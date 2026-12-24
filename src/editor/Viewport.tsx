@@ -52,7 +52,8 @@ export function Viewport() {
     runtime.scene3.add(grid);
 
     const gizmo = new TransformControls(cam, runtime.renderer.domElement);
-    gizmo.setSize(0.8);
+    // Con el dedo hace falta un gizmo más grande para poder agarrarlo.
+    gizmo.setSize(window.matchMedia("(pointer: coarse)").matches ? 1.15 : 0.8);
     const gizmoHelper = gizmo.getHelper();
     runtime.scene3.add(gizmoHelper);
 
@@ -214,7 +215,8 @@ export function Viewport() {
       return p ? [round(p.x), round(p.y), round(p.z)] : null;
     };
     const onUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4 || dragging) return;
+      const slop = e.pointerType === "touch" ? 12 : 4; // el dedo tiembla más que el ratón
+      if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > slop || dragging) return;
       const st = useEditor.getState();
       if (st.playing) return;
       if (st.tool === "comment") {
@@ -262,7 +264,7 @@ export function Viewport() {
       <div ref={commentsRef} className="comments-layer">
         {comments.map((c, i) => (
           <div key={c.id} data-id={c.id} className="comment-pin">
-            <span className="comment-dot">{i + 1}</span>
+            <span className="comment-dot" tabIndex={0}>{i + 1}</span>
             <div className="comment-bubble">
               <b>{c.author}</b>
               <p>{c.text}</p>

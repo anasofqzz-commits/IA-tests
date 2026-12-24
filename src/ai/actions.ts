@@ -68,6 +68,19 @@ export const EDIT_SCENE_TOOL = {
                 "Propiedades: position/rotation(grados)/scale [x,y,z], color '#hex', opacity 0-1, roughness 0-1, metalness 0-1, emissive '#hex', emissiveIntensity, intensity (luces), visible, anim {type, amount, speed}.",
             },
             text: { type: "string", description: "Objetos 'text': contenido del texto." },
+            image: {
+              type: "string",
+              description:
+                "add_object/update_object de tipo 'image': número del adjunto que compartió el usuario (ej. \"1\"). Mete esa imagen en la escena.",
+            },
+            crop: {
+              type: "array",
+              items: { type: "number" },
+              description:
+                "Con image: [x, y, ancho, alto] en fracciones 0-1 de la imagen (x,y = esquina superior izquierda) para quedarte solo con una parte, ej. la pelota de una foto. Deja algo de margen.",
+            },
+            remove_background: { type: "boolean", description: "Con image: quita el fondo liso alrededor del objeto." },
+            mask: { type: "string", enum: ["none", "circle", "rounded"], description: "Con image: forma del recorte (circle para cosas redondas)." },
             reset: {
               type: "boolean",
               description: "update_object con state != base: borra los cambios de ese estado antes de aplicar props.",
@@ -98,6 +111,7 @@ Modelo de la escena:
 - Cada objeto tiene propiedades "base" y, por cada estado de escena, solo las propiedades que cambian. Al ir a un estado, todo se anima con la duración y easing del estado.
 - Animaciones en bucle (props.anim): ${LOOP_ANIMS.join(", ")}. float (sube y baja, amount en metros), spin (gira en Y), pulse (late, amount fracción), wobble (balanceo, amount en grados), blink (parpadeo: amount = cuánto se cierra, 0.1 = casi del todo; speed = parpadeos/seg), talk (boca hablando, amount ~2-3, speed ~2.5). Se pueden cambiar por estado.
 - Eventos: start, click, mouseEnter, mouseLeave -> ir a un estado ('base' vuelve al inicial). El clic en un hijo dispara los eventos del padre.
+- Imágenes y archivos del usuario: llegan como "[Adjunto N: ...]". Si pide animar algo que sale en una imagen ("anima esa pelotita"), mete la imagen con add_object type "image", image "N" y, si es solo una parte, crop con la caja de esa parte; usa remove_background si el fondo es liso y mask "circle" si es redonda. La escala se ajusta sola a la proporción del recorte (puedes dar scale). Luego anímala (anim, estados, eventos). Si prefiere una versión 3D, constrúyela con formas imitando colores y forma.
 
 Cómo trabajar:
 - Construye con formas simples bien proporcionadas; agrupa los personajes en un "group".
@@ -181,7 +195,12 @@ function cleanProps(raw: unknown, base: Props, warn: (m: string) => void): Parti
   return out;
 }
 
-export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult {
+export interface ApplyOptions {
+  /** Convierte un adjunto del chat (con recorte opcional) en una imagen para la escena. */
+  resolveImage?: (ref: string, opts: { crop?: unknown; removeBackground?: boolean; mask?: unknown }) => { src: string; aspect: number };
+}
+
+export function applyActions(input: Scene, actions: SceneAction[], opts: ApplyOptions = {}): ApplyResult {
   const scene: Scene = structuredClone(input);
   const log: string[] = [];
   const errors: string[] = [];
@@ -195,6 +214,16 @@ export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult 
     );
   };
 
+  /** Pone la imagen del adjunto en el objeto. Devuelve la proporción ancho/alto. */
+  const setImage = (o: SceneObject, a: SceneAction): number => {
+    if (o.type !== "image") throw new Error("'image' solo vale para objetos de tipo image");
+    if (!opts.resolveImage) throw new Error("aquí no hay adjuntos del chat");
+    const ref = String(a.image).replace(/[^0-9]/g, "");
+    const r = opts.resolveImage(ref, { crop: a.crop, removeBackground: a.remove_background === true, mask: a.mask });
+    o.image = r.src;
+    return r.aspect;
+  };
+
   actions.forEach((a, i) => {
     const err = (m: string) => errors.push(`#${i + 1} ${a.op}: ${m}`);
     try {
@@ -203,7 +232,12 @@ export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult 
           const type = a.type as ObjectType;
           if (!OBJECT_TYPES.includes(type)) return err(`tipo "${String(a.type)}" no válido`);
           const o = createObject(type, typeof a.name === "string" ? a.name : undefined);
-          o.base = { ...o.base, ...cleanProps(a.props, o.base, err) };
+          const props = cleanProps(a.props, o.base, err);
+          if (a.image != null) {
+            const aspect = setImage(o, a);
+            if (!props.scale) o.base.scale = [+(1.5 * aspect).toFixed(3), 1.5, 1];
+          }
+          o.base = { ...o.base, ...props };
           if (typeof a.text === "string") o.text = a.text;
           if (!isRoot(a.parent)) {
             const p = findObj(a.parent);
@@ -220,6 +254,10 @@ export function applyActions(input: Scene, actions: SceneAction[]): ApplyResult 
           const st = typeof a.state === "string" ? findState(scene, a.state) : undefined;
           if (typeof a.state === "string" && !st) return err(`estado "${a.state}" no existe`);
           const props = cleanProps(a.props, o.base, err);
+          if (a.image != null) {
+            const aspect = setImage(o, a);
+            if (!props.scale) o.base.scale = [+(o.base.scale[1] * aspect).toFixed(3), o.base.scale[1], 1];
+          }
           if (!st || st.id === BASE_STATE) o.base = { ...o.base, ...props };
           else o.overrides[st.id] = { ...(a.reset ? {} : o.overrides[st.id]), ...props };
           if (typeof a.name === "string" && a.name) o.name = a.name;

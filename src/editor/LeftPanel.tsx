@@ -5,6 +5,7 @@ import { descendants, emptyScene, isLight, normalizeScene, resolveProps } from "
 import { BASE_STATE, type SceneObject, type Vec3 } from "../core/types";
 import { I } from "./icons";
 import * as THREE from "three";
+import { openFilePicker } from "./layout";
 import { useEditor, useEditorPick } from "./store";
 import { viewportApi } from "./Viewport";
 import { AddMenuItems, OBJECT_ITEMS, SHAPE_ITEMS, pickImage } from "./ToolRail";
@@ -13,7 +14,7 @@ import { AddMenuItems, OBJECT_ITEMS, SHAPE_ITEMS, pickImage } from "./ToolRail";
  * Mete un objeto en otro grupo (o en la raíz) sin que se mueva en pantalla:
  * recalcula su posición, rotación y escala respecto al nuevo padre.
  */
-function reparentKeepingPlace(id: string, parentId: string | null) {
+export function reparentKeepingPlace(id: string, parentId: string | null) {
   const st = useEditor.getState();
   const rt = viewportApi.runtime;
   const obj = st.scene.objects.find((o) => o.id === id);
@@ -90,19 +91,13 @@ export async function downloadScene() {
 }
 
 export function openSceneFile() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = ".json,application/json";
-  input.onchange = async () => {
-    const f = input.files?.[0];
-    if (!f) return;
+  openFilePicker(".json,application/json", false, async ([f]) => {
     try {
       useEditor.getState().newScene(normalizeScene(JSON.parse(await f.text())));
     } catch (e) {
       alert(e instanceof Error ? e.message : "No se pudo abrir el archivo.");
     }
-  };
-  input.click();
+  });
 }
 
 function Popover({ button, children, className = "" }: { button: (toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode; className?: string }) {
@@ -110,9 +105,9 @@ function Popover({ button, children, className = "" }: { button: (toggle: () => 
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener("mousedown", h);
-    return () => window.removeEventListener("mousedown", h);
+    const h = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("pointerdown", h);
+    return () => window.removeEventListener("pointerdown", h);
   }, [open]);
   return (
     <div className="pop" ref={ref}>
@@ -122,10 +117,20 @@ function Popover({ button, children, className = "" }: { button: (toggle: () => 
   );
 }
 
-export function LeftPanel({ onOpenMcp }: { onOpenMcp: () => void }) {
-  const { saveError, scene, setScene, leftTab, setLeftTab, toggleLeft, leftCollapsed, past, future, undo, redo } = useEditorPick("saveError", "scene", "setScene", "leftTab", "setLeftTab", "toggleLeft", "leftCollapsed", "past", "future", "undo", "redo");
+/** Asa de las hojas en móvil: toca para hacerla más alta o más baja. */
+export function SheetHandle() {
+  const toggle = useEditor((s) => s.toggleSheetFull);
+  return (
+    <button className="sheet-handle" onClick={toggle} title="Más grande / más pequeño">
+      <span />
+    </button>
+  );
+}
 
-  if (leftCollapsed) {
+export function LeftPanel({ onOpenMcp, compact }: { onOpenMcp: () => void; compact: boolean }) {
+  const { saveError, scene, setScene, leftTab, setLeftTab, toggleLeft, leftCollapsed, past, future, undo, redo, setSheet } = useEditorPick("saveError", "scene", "setScene", "leftTab", "setLeftTab", "toggleLeft", "leftCollapsed", "past", "future", "undo", "redo", "setSheet");
+
+  if (leftCollapsed && !compact) {
     return (
       <div className="left collapsed">
         <button className="icon-btn" title="Mostrar panel" onClick={toggleLeft}>
@@ -137,6 +142,7 @@ export function LeftPanel({ onOpenMcp }: { onOpenMcp: () => void }) {
 
   return (
     <aside className="left">
+      {compact && <SheetHandle />}
       <header className="left-head">
         <Popover
           button={(t) => (
@@ -168,9 +174,15 @@ export function LeftPanel({ onOpenMcp }: { onOpenMcp: () => void }) {
           value={scene.name}
           onChange={(e) => setScene((s) => ({ ...s, name: e.target.value }), { history: false })}
         />
-        <button className="icon-btn" title="Ocultar panel" onClick={toggleLeft}>
-          <I.sidebar />
-        </button>
+        {compact ? (
+          <button className="icon-btn" title="Cerrar" onClick={() => setSheet(null)}>
+            <I.x />
+          </button>
+        ) : (
+          <button className="icon-btn" title="Ocultar panel" onClick={toggleLeft}>
+            <I.sidebar />
+          </button>
+        )}
       </header>
 
       {saveError && <div className="save-error">{saveError}</div>}
@@ -330,7 +342,8 @@ function Layers() {
       onClick={(e) => e.target === e.currentTarget && select(null)}
     >
       {children(null).map((o) => row(o, 0))}
-      <p className="hint pad">Arrastra una capa sobre un grupo para meterla dentro. Doble clic para renombrar.</p>
+      <p className="hint pad hint-mouse">Arrastra una capa sobre un grupo para meterla dentro. Doble clic para renombrar.</p>
+      <p className="hint pad hint-touch">Toca una capa para elegirla. En Ajustes puedes renombrarla o meterla en un grupo.</p>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { sampleAgentScene } from "../core/sample";
 import { emptyScene, TYPE_LABELS } from "../core/scene-utils";
 import type { ObjectType, Props } from "../core/types";
 import { I } from "./icons";
+import { openFilePicker } from "./layout";
 import { useEditor, useEditorPick } from "./store";
 import { viewportApi } from "./Viewport";
 
@@ -21,12 +22,7 @@ export const OBJECT_ITEMS: Item[] = (
 
 /** Abre un selector de archivos y crea un objeto imagen. */
 export function pickImage() {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/*";
-  input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file) return;
+  openFilePicker("image/*", false, ([file]) => {
     const reader = new FileReader();
     reader.onload = () => {
       const src = reader.result as string;
@@ -43,8 +39,7 @@ export function pickImage() {
       img.src = src;
     };
     reader.readAsDataURL(file);
-  };
-  input.click();
+  });
 }
 
 export function AddMenuItems({ items, onDone }: { items: Item[]; onDone: () => void }) {
@@ -84,9 +79,9 @@ function RailButton({
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener("mousedown", h);
-    return () => window.removeEventListener("mousedown", h);
+    const h = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("pointerdown", h);
+    return () => window.removeEventListener("pointerdown", h);
   }, [open]);
   return (
     <div className="rail-slot" ref={ref}>

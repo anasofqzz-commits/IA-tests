@@ -7,6 +7,8 @@ import { BASE_STATE, type ObjectType, type Props, type Scene, type SceneObject }
 export type Tool = "select" | "frame" | "shape" | "object" | "text" | "image" | "comment";
 export type GizmoMode = "translate" | "rotate" | "scale";
 export type LeftTab = "agent" | "layers";
+/** En móvil y tablet los paneles se abren como hojas por encima del 3D. */
+export type Sheet = "left" | "right" | null;
 
 const STORAGE_KEY = "foundly-studio:scene";
 const HISTORY_LIMIT = 100;
@@ -31,6 +33,8 @@ interface EditorState {
   gizmo: GizmoMode;
   leftTab: LeftTab;
   leftCollapsed: boolean;
+  sheet: Sheet;
+  sheetFull: boolean;
   zoom: number;
   past: Scene[];
   future: Scene[];
@@ -48,6 +52,8 @@ interface EditorState {
   setGizmo: (g: GizmoMode) => void;
   setLeftTab: (t: LeftTab) => void;
   toggleLeft: () => void;
+  setSheet: (s: Sheet) => void;
+  toggleSheetFull: () => void;
   setPlaying: (p: boolean) => void;
   setEditingState: (id: string) => void;
   setZoom: (z: number) => void;
@@ -73,6 +79,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   gizmo: "translate",
   leftTab: "agent",
   leftCollapsed: false,
+  sheet: null,
+  sheetFull: false,
   zoom: 100,
   past: [],
   future: [],
@@ -110,7 +118,9 @@ export const useEditor = create<EditorState>((set, get) => ({
   setGizmo: (gizmo) => set({ gizmo }),
   setLeftTab: (leftTab) => set({ leftTab, leftCollapsed: false }),
   toggleLeft: () => set((s) => ({ leftCollapsed: !s.leftCollapsed })),
-  setPlaying: (playing) => set({ playing, tool: "select" }),
+  setSheet: (sheet) => set({ sheet }),
+  toggleSheetFull: () => set((s) => ({ sheetFull: !s.sheetFull })),
+  setPlaying: (playing) => set((s) => ({ playing, tool: "select", sheet: playing ? null : s.sheet })),
   setEditingState: (editingStateId) => set({ editingStateId }),
   setZoom: (zoom) => set({ zoom }),
 

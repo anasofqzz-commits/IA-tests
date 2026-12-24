@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { EDIT_SCENE_TOOL, SCENE_GUIDE, type SceneAction } from "./actions";
+import { attachmentLabel, base64Of, blobOf, type Attachment } from "./attachments";
 
 /**
  * Conexión con agentes de IA. Claude va por el SDK oficial; el resto por cualquier
@@ -108,14 +109,33 @@ export interface TurnCallbacks {
   onActions: (actions: SceneAction[]) => string;
 }
 
+/** Lo que escribe el usuario en un turno, con sus archivos adjuntos. */
+export interface UserMessage {
+  text: string;
+  attachments: Attachment[];
+}
+
 export interface AgentSession {
-  send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal): Promise<void>;
+  send(msg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal): Promise<void>;
 }
 
 const MAX_STEPS = 8;
 
-const userTurn = (text: string, sceneJson: string) =>
-  `<escena_actual>\n${sceneJson}\n</escena_actual>\n\n${text}`;
+/** Texto del turno: escena + etiquetas de adjuntos + contenido de los archivos de texto + mensaje. */
+function userTurn(msg: UserMessage, sceneJson: string) {
+  const files = msg.attachments
+    .map((a) =>
+      a.kind === "text"
+        ? `${attachmentLabel(a)}\n<archivo nombre="${a.name}">\n${a.text}\n</archivo>`
+        : attachmentLabel(a),
+    )
+    .join("\n");
+  return `<escena_actual>\n${sceneJson}\n</escena_actual>\n\n${files ? files + "\n\n" : ""}${msg.text || "(mira los adjuntos)"}`;
+}
+
+/** Texto corto del turno para el historial de vistas sin memoria de imágenes. */
+const shortTurn = (msg: UserMessage) =>
+  [...msg.attachments.map(attachmentLabel), msg.text].filter(Boolean).join("\n");
 
 function parseActions(input: unknown): SceneAction[] | null {
   const a = (input as { actions?: unknown } | null)?.actions;
@@ -140,19 +160,30 @@ class AnthropicSession implements AgentSession {
     this.client = new Anthropic({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true });
   }
 
-  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+  async send(msg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     // Si el turno falla a medias, se deshace entero para no dejar un tool_use sin respuesta.
     const mark = this.history.length;
     try {
-      await this.run(userText, sceneJson, cb, signal);
+      await this.run(msg, sceneJson, cb, signal);
     } catch (e) {
       this.history.length = mark;
       throw e;
     }
   }
 
-  private async run(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
-    this.history.push({ role: "user", content: userTurn(userText, sceneJson) });
+  private async run(userMsg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+    const media: Anthropic.Beta.BetaContentBlockParam[] = userMsg.attachments.flatMap(
+      (a): Anthropic.Beta.BetaContentBlockParam[] =>
+        a.kind === "image"
+          ? [{ type: "image", source: { type: "base64", media_type: a.mime as "image/png", data: base64Of(a.dataUrl!) } }]
+          : a.kind === "pdf"
+            ? [{ type: "document", title: a.name, source: { type: "base64", media_type: "application/pdf", data: base64Of(a.dataUrl!) } }]
+            : [],
+    );
+    this.history.push({
+      role: "user",
+      content: media.length ? [...media, { type: "text", text: userTurn(userMsg, sceneJson) }] : userTurn(userMsg, sceneJson),
+    });
     const model = this.cfg.model || PROVIDERS.anthropic.defaultModel;
     const fallback = FALLBACK_MODELS.includes(model);
 
@@ -207,9 +238,11 @@ class AnthropicSession implements AgentSession {
 
 // ---------- Compatibles con OpenAI ----------
 
+type OAPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 interface OAMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | OAPart[] | null;
   tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
 }
@@ -219,21 +252,31 @@ class OpenAICompatibleSession implements AgentSession {
 
   constructor(private cfg: AgentConfig) {}
 
-  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+  async send(msg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     const mark = this.history.length;
     try {
-      await this.run(userText, sceneJson, cb, signal);
+      await this.run(msg, sceneJson, cb, signal);
     } catch (e) {
       this.history.length = mark;
       throw e;
     }
   }
 
-  private async run(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+  private async run(userMsg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     const base = (this.cfg.baseUrl || PROVIDERS[this.cfg.provider].baseUrl).replace(/\/+$/, "");
     if (!base) throw new Error("Falta la URL del servidor.");
     if (!this.cfg.model) throw new Error("Escribe el nombre del modelo en Ajustes del agente.");
-    this.history.push({ role: "user", content: userTurn(userText, sceneJson) });
+    if (userMsg.attachments.some((a) => a.kind === "pdf")) {
+      throw new Error("Este proveedor no lee PDF directamente. Usa Claude, o manda capturas del PDF como imágenes.");
+    }
+    const images = userMsg.attachments.filter((a) => a.kind === "image");
+    const text = userTurn(userMsg, sceneJson);
+    this.history.push({
+      role: "user",
+      content: images.length
+        ? [{ type: "text", text }, ...images.map((a): OAPart => ({ type: "image_url", image_url: { url: a.dataUrl! } }))]
+        : text,
+    });
 
     const tool = {
       type: "function",
@@ -262,7 +305,7 @@ class OpenAICompatibleSession implements AgentSession {
       const m = data.choices?.[0]?.message as OAMessage | undefined;
       if (!m) throw new Error("Respuesta vacía del proveedor.");
       this.history.push({ role: "assistant", content: m.content ?? null, tool_calls: m.tool_calls });
-      if (m.content) cb.onText(m.content);
+      if (typeof m.content === "string" && m.content) cb.onText(m.content);
       if (!m.tool_calls?.length) return;
 
       for (const call of m.tool_calls) {
@@ -291,7 +334,7 @@ interface ViewerSampleError {
 type ViewerSample = {
   (input: unknown, opts?: Record<string, unknown>): Promise<{ text: string; truncated: boolean }>;
   json: (input: unknown, opts?: Record<string, unknown>) => Promise<unknown>;
-  limits: () => Promise<{ tools?: unknown }>;
+  limits: () => Promise<{ tools?: unknown; images?: unknown }>;
 };
 
 /** ¿Está la página dentro de un visor de Claude (claude.ai, app de escritorio...)? */
@@ -337,7 +380,7 @@ Ejemplo: {"actions":[{"op":"add_object","type":"sphere","name":"Bola","props":{"
 class ClaudeViewerSession implements AgentSession {
   private turns: { role: "user" | "assistant"; content: string }[] = [];
 
-  async send(userText: string, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
+  async send(msg: UserMessage, sceneJson: string, cb: TurnCallbacks, signal: AbortSignal) {
     const sample = await getViewerSample();
     if (!sample) {
       throw new Error("Esta opción solo funciona con el editor abierto dentro de claude.ai. En local, elige Claude con tu clave API u otro proveedor.");
@@ -345,12 +388,21 @@ class ClaudeViewerSession implements AgentSession {
     const limits = await sample.limits().catch(() => null);
     // Las instrucciones van en un primer turno de usuario (aquí no hay "system").
     const history = [{ role: "user" as const, content: SCENE_GUIDE }, ...this.turns];
-    const current = userTurn(userText, sceneJson);
+    if (msg.attachments.some((a) => a.kind === "pdf")) {
+      throw new Error("Con tu cuenta de claude.ai aquí no se pueden mandar PDF. Manda capturas como imágenes o pega el texto.");
+    }
+    const imgs = msg.attachments.filter((a) => a.kind === "image");
+    if (imgs.length && !limits?.images) {
+      throw new Error("Esta vista de claude.ai no deja mandar imágenes a Claude. Prueba con la app actualizada o con tu clave API.");
+    }
+    const images = imgs.length ? await Promise.all(imgs.map(blobOf)) : undefined;
+    const current = userTurn(msg, sceneJson);
     let reply: string;
     try {
       if (limits?.tools) {
         const r = await sample([...history, { role: "user", content: current }], {
           signal,
+          ...(images ? { images } : {}),
           onText: ({ delta }: { delta: string }) => cb.onText(delta),
           tools: [
             {
@@ -372,6 +424,7 @@ class ClaudeViewerSession implements AgentSession {
         const r = (await sample.json([...history, { role: "user", content: current + JSON_FALLBACK }], {
           signal,
           cache: false,
+          ...(images ? { images } : {}),
         })) as { actions?: unknown; reply?: unknown };
         const actions = parseActions(r);
         if (actions?.length) cb.onActions(actions);
@@ -384,7 +437,7 @@ class ClaudeViewerSession implements AgentSession {
       throw new Error(err?.code ? viewerErrorText(err) : String(e));
     }
     // Guardamos solo el texto (sin la escena) para que la conversación no crezca de más.
-    this.turns.push({ role: "user", content: userText }, { role: "assistant", content: reply || "Hecho." });
+    this.turns.push({ role: "user", content: shortTurn(msg) }, { role: "assistant", content: reply || "Hecho." });
     if (this.turns.length > 20) this.turns = this.turns.slice(-20);
   }
 }

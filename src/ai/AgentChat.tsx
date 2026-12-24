@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "../editor/store";
 import { I } from "../editor/icons";
+import { openFilePicker } from "../editor/layout";
 import { applyActions, describeScene } from "./actions";
+import { ACCEPT_FILES, makeCutout, readAttachment, type Attachment } from "./attachments";
 import { useBridge } from "./mcpBridge";
 import { createSession, inClaudeViewer, PROVIDERS, type AgentConfig, type ProviderId } from "./providers";
 
@@ -18,7 +20,10 @@ const SUGGESTIONS = [
 interface Msg {
   role: "user" | "assistant" | "note" | "error";
   text: string;
+  files?: Attachment[];
 }
+
+const MAX_FILES = 6;
 
 function friendlyError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
@@ -49,6 +54,10 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Attachment[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  // Todos los adjuntos de la conversación, por número, para que la IA los use después.
+  const filesRef = useRef<{ next: number; all: Map<number, Attachment> }>({ next: 1, all: new Map() });
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const mcpStatus = useBridge((s) => s.status);
@@ -73,18 +82,45 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
       /* sin almacenamiento: la config dura hasta recargar */
     }
     setMsgs([]);
+    setPending([]);
+    filesRef.current = { next: 1, all: new Map() };
   };
 
-  const send = async (text: string) => {
-    text = text.trim();
-    if (!text || busy) return;
+  const addFiles = async (list: FileList | File[]) => {
+    const files = Array.from(list);
+    if (!files.length) return;
+    const room = MAX_FILES - pending.length;
+    if (room <= 0) {
+      setMsgs((m) => [...m, { role: "error", text: `Máximo ${MAX_FILES} archivos por mensaje.` }]);
+      return;
+    }
+    for (const f of files.slice(0, room)) {
+      try {
+        const reg = filesRef.current;
+        const a = await readAttachment(f, reg.next);
+        reg.next++;
+        setPending((p) => [...p, a]);
+      } catch (e) {
+        setMsgs((m) => [...m, { role: "error", text: e instanceof Error ? e.message : String(e) }]);
+      }
+    }
+  };
+
+  const pickFiles = () => openFilePicker(ACCEPT_FILES, true, addFiles);
+
+  const send = async (raw: string) => {
+    const text = raw.trim();
+    const files = pending;
+    if ((!text && !files.length) || busy) return;
     if (!ready) {
       setShowSettings(true);
       return;
     }
     setInput("");
+    setPending([]);
+    for (const a of files) filesRef.current.all.set(a.n, a);
     setBusy(true);
-    setMsgs((m) => [...m, { role: "user", text }, { role: "assistant", text: "" }]);
+    setMsgs((m) => [...m, { role: "user", text, files }, { role: "assistant", text: "" }]);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
@@ -96,11 +132,18 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
       });
 
     try {
-      await session.send(text, describeScene(useEditor.getState().scene), {
+      await session.send({ text, attachments: files }, describeScene(useEditor.getState().scene), {
         onText: appendText,
         onActions: (actions) => {
           const ed = useEditor.getState();
-          const r = applyActions(ed.scene, actions);
+          const r = applyActions(ed.scene, actions, {
+            resolveImage: (ref, opts) => {
+              const a = filesRef.current.all.get(Number(ref));
+              if (!a) throw new Error(`no hay adjunto ${ref}`);
+              if (a.kind !== "image" || !a.img) throw new Error(`el adjunto ${ref} no es una imagen`);
+              return makeCutout(a, opts);
+            },
+          });
           ed.setScene(r.scene);
           setMsgs((m) => [
             ...m.filter((x) => !(x.role === "assistant" && !x.text)),
@@ -120,7 +163,21 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
   };
 
   return (
-    <div className="agent">
+    <div
+      className={`agent ${dragOver ? "drag-over" : ""}`}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDragOver(false)}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragOver(false);
+        addFiles(e.dataTransfer.files);
+      }}
+    >
       <div className="agent-scroll" ref={listRef}>
         {msgs.length === 0 ? (
           <div className="agent-empty">
@@ -135,6 +192,13 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
           <div className="msgs">
             {msgs.map((m, i) => (
               <div key={i} className={`msg msg-${m.role}`}>
+                {m.files && m.files.length > 0 && (
+                  <div className="msg-files">
+                    {m.files.map((a) => (
+                      <FileThumb key={a.n} a={a} />
+                    ))}
+                  </div>
+                )}
                 {m.text}
               </div>
             ))}
@@ -158,7 +222,7 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
           <span className={`pill ${ready ? "ok" : ""}`}>{ready ? "Listo" : "Gratis"}</span>
         </button>
         {showSettings && <AgentSettings cfg={cfg} onSave={(c) => (saveCfg(c), setShowSettings(false))} />}
-        <button className="card card-soft" onClick={onOpenMcp}>
+        <button className="card card-soft card-mcp" onClick={onOpenMcp}>
           <I.bot />
           <div>
             <b>Conectar con MCP</b>
@@ -175,10 +239,24 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
           send(input);
         }}
       >
+        {pending.length > 0 && (
+          <div className="prompt-files">
+            {pending.map((a) => (
+              <FileThumb key={a.n} a={a} onRemove={() => setPending((p) => p.filter((x) => x !== a))} />
+            ))}
+          </div>
+        )}
         <textarea
           value={input}
-          placeholder={SUGGESTIONS[2]}
+          placeholder={pending.length ? "¿Qué hago con esto? Ej: anima la pelotita" : SUGGESTIONS[2]}
           onChange={(e) => setInput(e.target.value)}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length) {
+              e.preventDefault();
+              addFiles(files);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -186,6 +264,9 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
             }
           }}
         />
+        <button type="button" className="prompt-btn prompt-attach" title="Adjuntar imagen o archivo" onClick={pickFiles}>
+          <I.clip />
+        </button>
         {busy ? (
           <button type="button" className="prompt-btn" title="Parar" onClick={() => abortRef.current?.abort()}>
             <I.stop />
@@ -196,6 +277,20 @@ export function AgentChat({ onOpenMcp }: { onOpenMcp: () => void }) {
           </button>
         )}
       </form>
+    </div>
+  );
+}
+
+function FileThumb({ a, onRemove }: { a: Attachment; onRemove?: () => void }) {
+  return (
+    <div className="file-thumb" title={a.name}>
+      {a.kind === "image" ? <img src={a.dataUrl} alt={a.name} /> : <span className="file-ext">{a.kind === "pdf" ? "PDF" : (a.name.split(".").pop() ?? "TXT").slice(0, 4).toUpperCase()}</span>}
+      <span className="file-n">{a.n}</span>
+      {onRemove && (
+        <button type="button" className="file-x" title="Quitar" onClick={onRemove}>
+          <I.x width={12} height={12} />
+        </button>
+      )}
     </div>
   );
 }

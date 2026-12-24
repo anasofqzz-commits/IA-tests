@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LeftPanel } from "./editor/LeftPanel";
 import { ExportModal, McpModal, ShareModal } from "./editor/Modals";
 import { RightPanel } from "./editor/RightPanel";
+import { I } from "./editor/icons";
+import { COMPACT_QUERY, useMedia } from "./editor/layout";
 import { useEditor, useEditorPick } from "./editor/store";
 import { ToolRail } from "./editor/ToolRail";
 import { Viewport } from "./editor/Viewport";
@@ -11,6 +13,8 @@ type ModalKind = "share" | "export" | "mcp" | null;
 export function App() {
   const [modal, setModal] = useState<ModalKind>(null);
   const playing = useEditor((s) => s.playing);
+  const { sheet, sheetFull, setSheet } = useEditorPick("sheet", "sheetFull", "setSheet");
+  const compact = useMedia(COMPACT_QUERY);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -35,7 +39,8 @@ export function App() {
         e.preventDefault();
         st.deleteObject(st.selectedId);
       } else if (k === "escape") {
-        if (st.playing) st.setPlaying(false);
+        if (st.sheet) st.setSheet(null);
+        else if (st.playing) st.setPlaying(false);
         else st.select(null);
         st.setTool("select");
       } else if (!mod && !e.altKey) {
@@ -52,14 +57,18 @@ export function App() {
   }, []);
 
   return (
-    <div className={`app ${playing ? "is-playing" : ""}`}>
-      <LeftPanel onOpenMcp={() => setModal("mcp")} />
+    <div
+      className={`app ${playing ? "is-playing" : ""} ${compact ? `compact ${sheet ? `sheet-${sheet}` : ""} ${sheetFull ? "sheet-full" : ""}` : ""}`}
+    >
+      {compact && <TopBar />}
+      <LeftPanel onOpenMcp={() => setModal("mcp")} compact={compact} />
       <main className="stage">
         <ToolRail />
         <Viewport />
-        <GizmoSwitch />
+        <GizmoSwitch compact={compact} />
       </main>
-      <RightPanel onShare={() => setModal("share")} onExport={() => setModal("export")} />
+      <RightPanel onShare={() => setModal("share")} onExport={() => setModal("export")} compact={compact} />
+      {compact && sheet && <div className="sheet-backdrop" onClick={() => setSheet(null)} />}
       {modal === "share" && <ShareModal onClose={() => setModal(null)} />}
       {modal === "export" && <ExportModal onClose={() => setModal(null)} />}
       {modal === "mcp" && <McpModal onClose={() => setModal(null)} />}
@@ -67,8 +76,56 @@ export function App() {
   );
 }
 
-function GizmoSwitch() {
-  const { gizmo, setGizmo, selectedId, playing } = useEditorPick("gizmo", "setGizmo", "selectedId", "playing");
+/** Barra de arriba en móvil y tablet: abre los paneles, deshacer y reproducir. */
+function TopBar() {
+  const { scene, sheet, setSheet, leftTab, setLeftTab, playing, setPlaying, past, future, undo, redo } = useEditorPick(
+    "scene", "sheet", "setSheet", "leftTab", "setLeftTab", "playing", "setPlaying", "past", "future", "undo", "redo",
+  );
+  const ref = useRef<HTMLElement>(null);
+  // Las hojas laterales empiezan justo debajo de esta barra.
+  useEffect(() => {
+    const el = ref.current!;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty("--top-h", `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const openLeft = (tab: "agent" | "layers") => {
+    if (sheet === "left" && leftTab === tab) return setSheet(null);
+    setLeftTab(tab);
+    setSheet("left");
+  };
+  return (
+    <header className="topbar" ref={ref}>
+      <button className={`top-btn top-agent ${sheet === "left" && leftTab === "agent" ? "on" : ""}`} onClick={() => openLeft("agent")} title="Agente IA">
+        <I.sparkle />
+        <span>Agente IA</span>
+      </button>
+      <button className={`top-btn ${sheet === "left" && leftTab === "layers" ? "on" : ""}`} onClick={() => openLeft("layers")} title="Capas">
+        <I.layers />
+        <span>Capas</span>
+      </button>
+      <span className="top-name">{scene.name}</span>
+      <button className="top-btn icon" disabled={!past.length || playing} onClick={undo} title="Deshacer">
+        <I.undo />
+      </button>
+      <button className="top-btn icon" disabled={!future.length || playing} onClick={redo} title="Rehacer">
+        <I.redo />
+      </button>
+      <button className={`top-btn icon ${playing ? "on" : ""}`} onClick={() => setPlaying(!playing)} title={playing ? "Volver a editar" : "Reproducir"}>
+        {playing ? <I.stop /> : <I.play />}
+      </button>
+      <button className={`top-btn ${sheet === "right" ? "on" : ""}`} onClick={() => setSheet(sheet === "right" ? null : "right")} title="Propiedades">
+        <I.sliders />
+        <span>Ajustes</span>
+      </button>
+    </header>
+  );
+}
+
+function GizmoSwitch({ compact }: { compact: boolean }) {
+  const { gizmo, setGizmo, selectedId, playing, setSheet, deleteObject } = useEditorPick(
+    "gizmo", "setGizmo", "selectedId", "playing", "setSheet", "deleteObject",
+  );
   if (!selectedId || playing) return null;
   return (
     <div className="gizmo-switch">
@@ -83,6 +140,16 @@ function GizmoSwitch() {
           {label}
         </button>
       ))}
+      {compact && (
+        <>
+          <button onClick={() => setSheet("right")} title="Propiedades">
+            <I.sliders width={16} height={16} />
+          </button>
+          <button onClick={() => deleteObject(selectedId)} title="Borrar">
+            <I.trash width={16} height={16} />
+          </button>
+        </>
+      )}
     </div>
   );
 }
